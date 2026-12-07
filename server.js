@@ -598,6 +598,13 @@ const server = http.createServer(async (req, res) => {
       }
       return send(res, 200, out);
     }
+    if (p === '/api/bars') {
+      // Daily bars for the idea chart (Yahoo Finance, delayed; works with or without a tastytrade login)
+      const out = await yfBars(url.searchParams.get('symbol'), 'D', { rth: true });
+      const days = Math.min(1500, Number(url.searchParams.get('days')) || 180);
+      const cut = Date.now() / 1000 - days * 86400;
+      return send(res, 200, out.bars.filter((b) => b.time >= cut).map((b) => ({ t: b.time, c: b.close, h: b.high, l: b.low })));
+    }
     if (p === '/api/close') return send(res, 200, await closeOn(url.searchParams.get('symbol'), url.searchParams.get('date')));
     if (p === '/api/search') {
       if (isConfigured() && !lastError) { try { return send(res, 200, await searchSymbols(url.searchParams.get('q') || '')); } catch { /* fall through */ } }

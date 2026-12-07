@@ -3,14 +3,19 @@
 Options **trade idea generation** and **paper tracking**. Strategy Lab never places or tracks real trades;
 it reads market data only.
 
-- **QuickStrike**: pick a symbol, an expiration and Bullish / Neutral / Bearish. Strategy Lab picks strikes
+- **Quick Ideas**: pick a symbol, an expiration and Bullish / Neutral / Bearish. Strategy Lab picks strikes
   from the expected move for that expiration and shows each trade's max loss, max gain, PoP, breakeven and
-  price (like options.ai's QuickStrike).
+  price.
 - **Strategies**: saved sets of criteria: the trade (call, call spread, bull put spread, put, put spread,
   bear call spread, iron condor, iron butterfly, long straddle), DTE range, short strike as a multiple of the
   expected move, wing width, IV rank range, minimum PoP, credit, reward/risk, max loss and earnings rules.
-- **Scanner**: runs every enabled strategy over a watchlist and lists the ideas that pass (and, if you like,
-  the ones that missed and why).
+- **Watchlists**: as many as you like (Scanner tab). Each strategy scans its own watchlist, or custom symbols.
+- **Scanner**: runs every enabled strategy (or one strategy you pick, even if it's turned off) over each
+  strategy's own watchlist, a watchlist you pick, or a single symbol. Lists the ideas that pass and, if you
+  like, the ones that missed and why.
+- **Chart**: click any idea (Quick Ideas card, scanner row or tracked idea) to see it on a chart: price
+  history, the expected-move cone to expiration, green/red profit and loss zones, breakevens, strikes and
+  earnings. Drag the point on the right to read the profit or loss at expiration for any price.
 - **Idea Tracker**: every idea you track is logged with its entry prices, re-priced when you update marks
   (automatically once a day when the app opens), and settled at the close on expiration day. The summary
   shows each strategy's win rate, P&L, and average PoP at entry, so you can see which strategies hold up.
@@ -58,11 +63,11 @@ if you care about your idea history.
 ## Code
 
 - `server.js`: local server. tastytrade OAuth, quote token, Yahoo and expected-move code copied from
-  Desktop Charts, plus `/api/metrics`, `/api/chain`, `/api/close` and `/api/store/*`.
+  Desktop Charts, plus `/api/metrics`, `/api/chain`, `/api/bars`, `/api/close` and `/api/store/*`.
 - `public/js/dxlink.js`: DXLink snapshot client (stock and option quotes, Greeks).
 - `public/js/math.js`: Black-Scholes, expected move, payoff, breakevens, PoP.
 - `public/js/strategies.js`: trade templates, strike picking and filters.
-- `public/js/data.js`: scanner, QuickStrike and tracker marking.
+- `public/js/data.js`: scanner, Quick Ideas and tracker marking.
+- `public/js/chart.js`: the idea chart (SVG).
 - `public/js/app.js`: the UI.
 
-Planned next: an expected-move cone chart with P&L zones and a draggable payoff point.

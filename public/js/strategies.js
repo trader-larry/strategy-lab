@@ -1,7 +1,7 @@
 // Strategy templates, saved strategy definitions, and turning a template into concrete legs.
 import { analyze } from './math.js';
 
-// Strikes are picked from the expected move (EM) for the expiration, the way options.ai's QuickStrike does:
+// Strikes are picked from the edges of the expected move (EM) for the expiration:
 //  atm  = strike nearest the price
 //  up   = strike nearest price + EM x emMult      dn = strike nearest price - EM x emMult
 //  wing = `wing` strikes further out than the short strike

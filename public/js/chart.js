@@ -1,0 +1,222 @@
+// Idea chart: price history, the expected-move cone to expiration, profit (green) and loss (red) zones
+// at expiration, breakevens, strikes, earnings, and a point you drag to read the payoff at any price.
+import { payoffAt, expiryTime } from './math.js';
+import { TEMPLATES, legsText } from './strategies.js';
+
+const NS = 'http://www.w3.org/2000/svg';
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const dayOf = (ms) => { const d = new Date(ms); return `${MON[d.getMonth()]} ${d.getDate()}`; };
+const dayStr = (date) => { const [, m, d] = date.split('-').map(Number); return `${MON[m - 1]} ${d}`; };
+const money = (v) => { const r = Math.round(v); return (r < 0 ? '-' : r > 0 ? '+' : '') + '$' + Math.abs(r).toLocaleString(); };
+const barsCache = new Map();
+
+let cur = null; // { idea, ... } of the open chart
+let onTrack = null;
+export function setTrackHandler(fn) { onTrack = fn; }
+
+function el(tag, attrs = {}, parent) {
+  const e = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (parent) parent.append(e);
+  return e;
+}
+function text(parent, x, y, str, attrs = {}) { const t = el('text', { x, y, ...attrs }, parent); t.textContent = str; return t; }
+// a rounded label: text on a filled box
+function pill(parent, x, y, str, fill, color = '#fff', anchor = 'start') {
+  const g = el('g', {}, parent);
+  const w = str.length * 7 + 12;
+  const x0 = anchor === 'end' ? x - w : anchor === 'middle' ? x - w / 2 : x;
+  el('rect', { x: x0, y: y - 10, width: w, height: 20, rx: 5, fill }, g);
+  text(g, x0 + 6, y + 1, str, { 'font-size': 12, 'font-weight': 600, fill: color, 'dominant-baseline': 'middle' });
+  return g;
+}
+function niceTicks(lo, hi, n = 6) {
+  const span = hi - lo, raw = span / n, mag = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => span / s <= n) || 10 * mag;
+  const out = []; for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) out.push(+v.toFixed(6));
+  return out;
+}
+
+async function getBars(symbol) {
+  const hit = barsCache.get(symbol);
+  if (hit && Date.now() - hit.at < 10 * 60000) return hit.bars;
+  const r = await fetch(`/api/bars?symbol=${encodeURIComponent(symbol)}&days=200`);
+  const bars = r.ok ? await r.json() : [];
+  barsCache.set(symbol, { at: Date.now(), bars });
+  return bars;
+}
+
+export async function openChart(idea) {
+  cur = { idea, bars: null, handleS: null };
+  const m = $('#chart-modal'); m.classList.remove('hidden');
+  renderHead();
+  draw();
+  try { cur.bars = await getBars(idea.symbol); } catch { cur.bars = []; }
+  if (cur?.idea === idea) draw();
+}
+function close() { $('#chart-modal').classList.add('hidden'); cur = null; }
+$('#chart-close').onclick = close;
+$('#chart-modal').onclick = (e) => { if (e.target.id === 'chart-modal') close(); };
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && cur) close(); });
+window.addEventListener('resize', () => { if (cur) draw(); });
+
+function renderHead() {
+  const it = cur.idea, t = TEMPLATES[it.template] || { name: it.template, dir: '' };
+  const be = (it.breakevens || []).map((b) => b.toFixed(2)).join(' / ') || '—';
+  const price = it.net < 0 ? `${(-it.net).toFixed(2)} credit` : `${it.net.toFixed(2)} debit`;
+  const tr = it.tracked;
+  const last = tr?.marks?.[tr.marks.length - 1];
+  const pnl = tr?.status === 'closed' ? tr.result?.pnl : last?.pnl;
+  $('#chart-head').innerHTML = `
+    <div class="ch-title"><b>${esc(it.symbol)}</b> <span>${esc(it.strategyName || t.name)}</span> <span class="tag ${t.dir}">${esc(t.name)}</span>
+      ${it.priceSource ? `<span class="tag ${it.priceSource}">${esc(it.priceSource)}</span>` : ''}</div>
+    <div class="ch-legs">${esc(legsText(it.legs))} · ${dayStr(it.expiry)} · ${price} · breakeven ${be}</div>
+    <div class="ch-stats">
+      <div><b class="down">${it.maxLoss == null ? 'Uncapped' : '$' + Math.round(it.maxLoss).toLocaleString()}</b><span>Max loss</span></div>
+      <div><b class="up">${it.maxGain == null ? 'Uncapped' : '$' + Math.round(it.maxGain).toLocaleString()}</b><span>Max gain</span></div>
+      <div><b>${it.pop == null ? '—' : Math.round(it.pop * 100) + '%'}</b><span>PoP</span></div>
+      <div><b>${it.iv ? (it.iv * 100).toFixed(1) + '%' : '—'}</b><span>IV</span></div>
+      ${tr ? `<div><b class="${pnl >= 0 ? 'up' : 'down'}">${pnl == null ? '—' : money(pnl)}</b><span>${tr.status === 'closed' ? 'Result' : 'P&L now'}</span></div>`
+        : '<div><button class="primary small" id="chart-track">Track idea</button><span>&nbsp;</span></div>'}
+    </div>`;
+  const b = $('#chart-track');
+  if (b) b.onclick = () => { const ok = onTrack?.(it); b.textContent = ok ? 'Tracked ✓' : 'Already tracked'; b.disabled = true; };
+  $('#chart-foot').textContent = 'Drag the point (or move the mouse over the right side) to see the profit or loss at expiration for any price. '
+    + 'Green and red show where the trade makes or loses money at expiration. The dotted cone is the expected move (1 standard deviation).';
+}
+
+function draw() {
+  const it = cur.idea;
+  const svg = $('#chart-svg');
+  const W = $('#chart-wrap').clientWidth || 900, H = 440;
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.setAttribute('width', W); svg.setAttribute('height', H);
+  svg.innerHTML = '';
+  const css = getComputedStyle(document.documentElement);
+  const C = { up: css.getPropertyValue('--up').trim(), down: css.getPropertyValue('--down').trim(), muted: css.getPropertyValue('--muted').trim(),
+    border: css.getPropertyValue('--border').trim(), accent: css.getPropertyValue('--accent').trim(), text: css.getPropertyValue('--text').trim(), panel: css.getPropertyValue('--panel').trim() };
+  const L = 8, R = W - 72, T = 16, B = H - 30;
+  const now = Date.now(), expT = expiryTime(it.expiry);
+  const S = it.S, iv = it.iv || 0;
+  const bars = (cur.bars || []).slice(-120);
+  const xNow = bars.length ? L + (R - L) * 0.6 : L + (R - L) * 0.12;
+  const xEnd = R - 8;
+  const xHist = (i) => L + (xNow - L) * (i / Math.max(1, bars.length));
+  const xFut = (ms) => xNow + (xEnd - xNow) * Math.max(0, Math.min(1, (ms - now) / Math.max(1, expT - now)));
+  const emAt = (ms) => S * iv * Math.sqrt(Math.max(0, (ms - now) / (365 * 864e5)));
+  const emEnd = emAt(expT);
+  // price range
+  const vals = [S + emEnd * 1.15, S - emEnd * 1.15, ...(it.breakevens || [])];
+  for (const b of bars) vals.push(b.h ?? b.c, b.l ?? b.c);
+  for (const l of it.legs) if (Math.abs(l.strike - S) < Math.max(emEnd * 2.5, S * 0.15)) vals.push(l.strike);
+  if (cur.handleS != null) vals.push(cur.handleS);
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  const pad = (hi - lo) * 0.06 || S * 0.05; lo -= pad; hi += pad;
+  const y = (p) => B - (B - T) * (p - lo) / (hi - lo);
+  const yInv = (py) => lo + (B - py) / (B - T) * (hi - lo);
+  const mult = it.multiplier || 100;
+  const pnlAt = (p) => payoffAt(it.legs, it.net, p) * mult;
+
+  // grid + right axis
+  for (const v of niceTicks(lo, hi)) {
+    el('line', { x1: L, x2: R, y1: y(v), y2: y(v), stroke: C.border, 'stroke-width': 1 }, svg);
+    text(svg, R + 6, y(v) + 4, v.toLocaleString(undefined, { maximumFractionDigits: 2 }), { 'font-size': 11, fill: C.muted });
+  }
+  // profit / loss zones at expiration (future side)
+  const edges = [lo, ...(it.breakevens || []).filter((b) => b > lo && b < hi).sort((a, b) => a - b), hi];
+  for (let i = 0; i < edges.length - 1; i++) {
+    const mid = (edges[i] + edges[i + 1]) / 2, win = pnlAt(mid) > 0;
+    el('rect', { x: xNow, y: y(edges[i + 1]), width: xEnd - xNow, height: y(edges[i]) - y(edges[i + 1]), fill: win ? C.up : C.down, opacity: 0.1 }, svg);
+  }
+  // strikes
+  // labels just right of "today", skipping ones that would overlap the previous label
+  let lastLabelY = -99;
+  for (const l of [...it.legs].sort((a, b) => b.strike - a.strike)) {
+    if (l.strike < lo || l.strike > hi) continue;
+    el('line', { x1: xNow, x2: xEnd, y1: y(l.strike), y2: y(l.strike), stroke: C.muted, 'stroke-dasharray': '2 4', 'stroke-width': 1 }, svg);
+    if (y(l.strike) - lastLabelY < 12) continue;
+    lastLabelY = y(l.strike);
+    text(svg, xNow + 6, y(l.strike) - 3, `${l.qty > 0 ? 'long' : 'short'} ${l.strike}${l.type}`, { 'font-size': 10, fill: C.muted });
+  }
+  // history
+  if (bars.length) {
+    const pts = bars.map((b, i) => `${xHist(i).toFixed(1)},${y(b.c).toFixed(1)}`);
+    pts.push(`${xNow.toFixed(1)},${y(S).toFixed(1)}`);
+    el('path', { d: `M${pts.join('L')}L${xNow},${B}L${L},${B}Z`, fill: C.accent, opacity: 0.07 }, svg);
+    el('path', { d: `M${pts.join('L')}`, fill: 'none', stroke: C.accent, 'stroke-width': 1.8 }, svg);
+    // month labels
+    let lastM = -1;
+    bars.forEach((b, i) => { const d = new Date(b.t * 1000); if (d.getMonth() !== lastM) { if (lastM !== -1 && i > 3 && xNow - xHist(i) > 40) text(svg, xHist(i), H - 10, MON[d.getMonth()], { 'font-size': 11, fill: C.muted, 'text-anchor': 'middle' }); lastM = d.getMonth(); } });
+    // entry marker for tracked ideas
+    const tr = it.tracked;
+    if (tr) {
+      const t0 = Date.parse(tr.createdAt) / 1000;
+      const i = bars.findIndex((b) => b.t >= t0 - 43200);
+      if (i >= 0) { el('circle', { cx: xHist(i), cy: y(tr.entry.S), r: 5, fill: C.panel, stroke: C.accent, 'stroke-width': 2 }, svg); text(svg, xHist(i), y(tr.entry.S) - 10, 'entry', { 'font-size': 10, fill: C.accent, 'text-anchor': 'middle' }); }
+    }
+  } else {
+    text(svg, L + 6, T + 14, cur.bars ? 'No price history' : 'Loading price history…', { 'font-size': 11, fill: C.muted });
+  }
+  // expected-move cone
+  if (iv > 0) {
+    const N = 40, upP = [], dnP = [];
+    for (let k = 0; k <= N; k++) { const ms = now + (expT - now) * k / N, e = emAt(ms); upP.push(`${xFut(ms).toFixed(1)},${y(S + e).toFixed(1)}`); dnP.push(`${xFut(ms).toFixed(1)},${y(S - e).toFixed(1)}`); }
+    el('path', { d: `M${upP.join('L')}`, fill: 'none', stroke: C.up, 'stroke-width': 1.6, 'stroke-dasharray': '3 4' }, svg);
+    el('path', { d: `M${dnP.join('L')}`, fill: 'none', stroke: C.down, 'stroke-width': 1.6, 'stroke-dasharray': '3 4' }, svg);
+    pill(svg, xEnd, y(S + emEnd) - 14, '$' + (S + emEnd).toFixed(2), C.up, '#fff', 'end');
+    pill(svg, xEnd, y(S - emEnd) + 14, '$' + (S - emEnd).toFixed(2), C.down, '#fff', 'end');
+  }
+  // breakevens
+  for (const be of it.breakevens || []) {
+    if (be < lo || be > hi) continue;
+    el('line', { x1: L, x2: xEnd, y1: y(be), y2: y(be), stroke: C.accent, 'stroke-width': 1.3 }, svg);
+    pill(svg, L + 6, y(be), `Breakeven ${be.toFixed(2)}`, C.panel, C.text).firstChild.setAttribute('stroke', C.border);
+  }
+  // today + expiry labels, earnings
+  el('line', { x1: xNow, x2: xNow, y1: T, y2: B, stroke: C.border, 'stroke-dasharray': '4 4' }, svg);
+  text(svg, xNow, H - 10, 'Today', { 'font-size': 11, fill: C.muted, 'text-anchor': 'middle' });
+  text(svg, xEnd, H - 10, dayStr(it.expiry), { 'font-size': 11, fill: C.text, 'font-weight': 600, 'text-anchor': 'end' });
+  const ed = it.earnings?.date;
+  if (ed) {
+    const ms = expiryTime(ed);
+    let ex = null;
+    if (ms >= now && ms <= expT) ex = xFut(ms);
+    else if (bars.length && ms < now) { const i = bars.findIndex((b) => b.t * 1000 >= ms - 43200e3); if (i >= 0) ex = xHist(i); }
+    if (ex != null) {
+      el('circle', { cx: ex, cy: B - 12, r: 10, fill: C.panel, stroke: C.muted }, svg);
+      text(svg, ex, B - 8, 'E', { 'font-size': 11, fill: C.muted, 'text-anchor': 'middle' }).appendChild(el('title')).textContent = `Earnings ${ed}${it.earnings.when ? ' ' + it.earnings.when : ''}`;
+    }
+  }
+  // current price
+  el('circle', { cx: xNow, cy: y(S), r: 5, fill: C.accent, stroke: C.panel, 'stroke-width': 2 }, svg);
+  pill(svg, R + 2, y(S), S.toFixed(2), C.accent);
+
+  // draggable payoff point
+  const hS = cur.handleS ?? S;
+  const g = el('g', {}, svg);
+  const guide = el('line', { x1: xNow, y1: y(S), x2: xEnd, y2: y(hS), stroke: C.text, 'stroke-width': 1, 'stroke-dasharray': '2 3', opacity: 0.5 }, g);
+  const handle = el('circle', { cx: xEnd, cy: y(hS), r: 8, fill: C.panel, stroke: C.accent, 'stroke-width': 3, style: 'cursor:ns-resize' }, g);
+  const tip = $('#chart-tip');
+  const show = (p) => {
+    p = Math.max(lo, Math.min(hi, p));
+    cur.handleS = p;
+    handle.setAttribute('cy', y(p)); guide.setAttribute('y2', y(p));
+    const v = pnlAt(p);
+    const capped = it.maxGain != null && Math.abs(v - it.maxGain) < 0.5 ? ' (max gain)' : it.maxLoss != null && Math.abs(v + it.maxLoss) < 0.5 ? ' (max loss)' : '';
+    tip.classList.remove('hidden');
+    tip.className = v >= 0 ? 'win' : 'lose';
+    tip.innerHTML = `${esc(it.symbol)} at <b>$${p.toFixed(2)}</b> on ${dayStr(it.expiry)} (${((p / S - 1) * 100).toFixed(1)}%)<br><b>${money(v)}</b>${capped}`;
+    const wrapW = $('#chart-wrap').clientWidth;
+    tip.style.left = Math.min(wrapW - 230, xEnd - 240) + 'px';
+    tip.style.top = Math.max(0, Math.min(H - 60, y(p) - 26)) + 'px';
+  };
+  let dragging = false;
+  const toPrice = (ev) => { const r = svg.getBoundingClientRect(); return yInv((ev.clientY - r.top) * (H / r.height)); };
+  const inFuture = (ev) => { const r = svg.getBoundingClientRect(); return (ev.clientX - r.left) * (W / r.width) >= xNow; };
+  handle.onpointerdown = (ev) => { dragging = true; handle.setPointerCapture(ev.pointerId); ev.preventDefault(); };
+  handle.onpointerup = () => { dragging = false; };
+  svg.onpointermove = (ev) => { if (dragging || inFuture(ev)) show(toPrice(ev)); };
+  svg.onpointerdown = (ev) => { if (inFuture(ev)) show(toPrice(ev)); };
+  show(hS);
+}

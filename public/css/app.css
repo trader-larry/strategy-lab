@@ -47,7 +47,7 @@ main { padding: 18px 24px 60px; max-width: 1400px; margin: 0 auto; }
 .grow { flex: 1; min-width: 0; }
 .wide { width: 100%; margin: 8px 0; }
 
-/* QuickStrike */
+/* Quick Ideas */
 .q-head { display: flex; gap: 24px; align-items: stretch; justify-content: space-between; flex-wrap: wrap; margin: 10px 0 18px; }
 .q-sym { font-size: 30px; font-weight: 800; letter-spacing: .5px; }
 .q-price { font-size: 26px; font-weight: 700; }
@@ -113,3 +113,20 @@ tr:last-child td { border-bottom: 0; }
 .st label input, .st label select { color: var(--text); font-size: 13px; }
 
 #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 8px 16px; border-radius: 8px; z-index: 20; }
+
+/* idea chart */
+.clickable { cursor: pointer; }
+tr.clickable:hover td { background: var(--neut-bg); }
+.idea { cursor: pointer; } .idea:hover { border-color: var(--accent); }
+.modal { position: fixed; inset: 0; background: #0006; z-index: 10; display: flex; align-items: flex-start; justify-content: center; padding: 40px 20px; overflow: auto; }
+.modal-box { position: relative; background: var(--panel); border-radius: 12px; padding: 18px 22px; width: min(1200px, 100%); box-shadow: 0 10px 40px #0004; }
+.modal-x { position: absolute; top: 10px; right: 10px; border: 0; font-size: 16px; }
+.ch-title { font-size: 20px; display: flex; gap: 10px; align-items: center; } .ch-title b { font-size: 24px; }
+.ch-legs { color: var(--muted); margin: 2px 0 10px; }
+.ch-stats { display: flex; gap: 34px; margin-bottom: 10px; }
+.ch-stats b { display: block; font-size: 22px; font-weight: 600; } .ch-stats span { color: var(--muted); font-size: 12px; }
+#chart-wrap { position: relative; user-select: none; touch-action: none; }
+#chart-svg { display: block; width: 100%; }
+#chart-tip { position: absolute; pointer-events: none; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; font-size: 12px; box-shadow: var(--shadow); width: 230px; }
+#chart-tip.win b:last-of-type { color: var(--up); } #chart-tip.lose b:last-of-type { color: var(--down); }
+#chart-foot { margin-top: 6px; }

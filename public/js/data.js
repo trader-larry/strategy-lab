@@ -84,11 +84,11 @@ export async function priceLegs(items) {
 
 // ---------- scanner ----------
 // strategies x symbols -> ideas. onProgress(text)
-export async function scan(strategies, watchlist, onProgress = () => {}) {
+// strategies: the ones to run; symbolsFor(strategy) -> [symbols]
+export async function scan(strategies, symbolsFor, onProgress = () => {}) {
   const jobs = [];
-  for (const s of strategies.filter((x) => x.enabled)) {
-    const syms = (s.symbols || '').trim() ? s.symbols.split(/[\s,]+/) : watchlist;
-    for (const sym of syms) if (sym) jobs.push({ s, sym: sym.trim().toUpperCase() });
+  for (const s of strategies) {
+    for (const sym of new Set(symbolsFor(s).map((x) => x.trim().toUpperCase()))) if (sym) jobs.push({ s, sym });
   }
   const symbols = [...new Set(jobs.map((j) => j.sym))];
   if (!symbols.length) return { ideas: [], skipped: [] };
@@ -123,7 +123,7 @@ export async function scan(strategies, watchlist, onProgress = () => {}) {
   return { ideas, skipped };
 }
 
-// One symbol, one expiration, several templates (the QuickStrike view)
+// One symbol, one expiration, several templates (the Quick Ideas view)
 export async function quickIdeas(symbol, date, templates, opts = {}) {
   symbol = symbol.toUpperCase();
   const [ch, metrics, prices] = await Promise.all([getChain(symbol), getMetrics([symbol]), underlyingPrices([symbol])]);
@@ -138,7 +138,7 @@ export async function quickIdeas(symbol, date, templates, opts = {}) {
   const T = yearsTo(exp.date), em = expectedMove(S, iv, T);
   const items = [];
   for (const t of templates) {
-    const s = { id: 'quick-' + t, name: 'QuickStrike ' + TEMPLATES[t].name, template: t, emMult: opts.emMult || 1, wing: opts.wing || 1, fill: opts.fill || 'mid', earnings: 'any' };
+    const s = { id: 'quick-' + t, name: 'Quick Ideas ' + TEMPLATES[t].name, template: t, emMult: opts.emMult || 1, wing: opts.wing || 1, fill: opts.fill || 'mid', earnings: 'any' };
     const b = buildLegs(t, exp, S, em, s);
     if (b.error) continue;
     items.push({ s, symbol, expiry: exp.date, dte: exp.dte, S, prevClose: prices.get(symbol)?.prevClose, iv, T, em, legs: b.legs, fill: s.fill,
