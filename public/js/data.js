@@ -82,6 +82,37 @@ export async function priceLegs(items) {
   return items;
 }
 
+// Daily price history for the chart: tastytrade candles when logged in, else Yahoo via the server.
+// Returns { bars: [{ t, c, h, l }], source, error }
+export async function priceHistory(symbol, days = 200) {
+  let err = null;
+  if (live()) {
+    try { const bars = await dx.candles(symbol, days); if (bars.length) return { bars, source: 'tastytrade' }; err = 'tastytrade sent no candles'; }
+    catch (e) { err = 'tastytrade: ' + e.message; }
+  }
+  try {
+    const bars = await getJSON(`/api/bars?symbol=${encodeURIComponent(symbol)}&days=${days}`);
+    if (bars?.length) return { bars, source: 'yahoo' };
+    err = (err ? err + '; ' : '') + 'Yahoo sent no bars';
+  } catch (e) { err = (err ? err + '; ' : '') + e.message; }
+  return { bars: [], error: err };
+}
+
+// Close on a date: tastytrade daily candles when logged in, else Yahoo. { date, close } or null
+const nyDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' });
+async function closeOn(symbol, date) {
+  if (live()) {
+    try {
+      const days = Math.ceil((Date.now() - Date.parse(date + 'T00:00:00Z')) / 864e5) + 10;
+      const bars = await dx.candles(symbol, days);
+      // candles are stamped at the start of their trading day; read the date in New York (noon UTC also lands on it)
+      const hit = bars.find((b) => nyDate.format(new Date(b.t * 1000 + 6 * 3600e3)) === date);
+      if (hit) return { date, close: hit.c };
+    } catch (e) { console.warn('tastytrade candles failed', e); }
+  }
+  return getJSON(`/api/close?symbol=${encodeURIComponent(symbol)}&date=${date}`).catch(() => null);
+}
+
 // ---------- scanner ----------
 // strategies x symbols -> ideas. onProgress(text)
 // strategies: the ones to run; symbolsFor(strategy) -> [symbols]
@@ -159,7 +190,7 @@ export async function markIdeas(ideas, onProgress = () => {}) {
   const running = open.filter((i) => expiryTime(i.expiry) > now);
   for (const i of expired) {
     onProgress(`Settling ${i.symbol} ${i.expiry}…`);
-    const c = await getJSON(`/api/close?symbol=${encodeURIComponent(i.symbol)}&date=${i.expiry}`).catch(() => null);
+    const c = await closeOn(i.symbol, i.expiry);
     if (!c?.close) continue;
     const pnl = payoffAt(i.legs, i.entry.net, c.close) * i.multiplier;
     i.status = 'closed';

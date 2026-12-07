@@ -2,6 +2,7 @@
 // at expiration, breakevens, strikes, earnings, and a point you drag to read the payoff at any price.
 import { payoffAt, expiryTime } from './math.js';
 import { TEMPLATES, legsText } from './strategies.js';
+import { priceHistory } from './data.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const $ = (s) => document.querySelector(s);
@@ -41,11 +42,10 @@ function niceTicks(lo, hi, n = 6) {
 
 async function getBars(symbol) {
   const hit = barsCache.get(symbol);
-  if (hit && Date.now() - hit.at < 10 * 60000) return hit.bars;
-  const r = await fetch(`/api/bars?symbol=${encodeURIComponent(symbol)}&days=200`);
-  const bars = r.ok ? await r.json() : [];
-  barsCache.set(symbol, { at: Date.now(), bars });
-  return bars;
+  if (hit && Date.now() - hit.at < 10 * 60000) return hit.res;
+  const res = await priceHistory(symbol, 200);
+  if (res.bars.length) barsCache.set(symbol, { at: Date.now(), res });
+  return res;
 }
 
 export async function openChart(idea) {
@@ -53,7 +53,8 @@ export async function openChart(idea) {
   const m = $('#chart-modal'); m.classList.remove('hidden');
   renderHead();
   draw();
-  try { cur.bars = await getBars(idea.symbol); } catch { cur.bars = []; }
+  try { const res = await getBars(idea.symbol); if (cur?.idea !== idea) return; cur.bars = res.bars; cur.barsError = res.error; }
+  catch (e) { if (cur?.idea !== idea) return; cur.bars = []; cur.barsError = e.message; }
   if (cur?.idea === idea) draw();
 }
 function close() { $('#chart-modal').classList.add('hidden'); cur = null; }
@@ -156,7 +157,7 @@ function draw() {
       if (i >= 0) { el('circle', { cx: xHist(i), cy: y(tr.entry.S), r: 5, fill: C.panel, stroke: C.accent, 'stroke-width': 2 }, svg); text(svg, xHist(i), y(tr.entry.S) - 10, 'entry', { 'font-size': 10, fill: C.accent, 'text-anchor': 'middle' }); }
     }
   } else {
-    text(svg, L + 6, T + 14, cur.bars ? 'No price history' : 'Loading price history…', { 'font-size': 11, fill: C.muted });
+    text(svg, L + 6, T + 14, cur.bars ? 'No price history' + (cur.barsError ? ` (${cur.barsError})` : '') : 'Loading price history…', { 'font-size': 11, fill: C.muted });
   }
   // expected-move cone
   if (iv > 0) {
@@ -164,8 +165,9 @@ function draw() {
     for (let k = 0; k <= N; k++) { const ms = now + (expT - now) * k / N, e = emAt(ms); upP.push(`${xFut(ms).toFixed(1)},${y(S + e).toFixed(1)}`); dnP.push(`${xFut(ms).toFixed(1)},${y(S - e).toFixed(1)}`); }
     el('path', { d: `M${upP.join('L')}`, fill: 'none', stroke: C.up, 'stroke-width': 1.6, 'stroke-dasharray': '3 4' }, svg);
     el('path', { d: `M${dnP.join('L')}`, fill: 'none', stroke: C.down, 'stroke-width': 1.6, 'stroke-dasharray': '3 4' }, svg);
-    pill(svg, xEnd, y(S + emEnd) - 14, '$' + (S + emEnd).toFixed(2), C.up, '#fff', 'end');
-    pill(svg, xEnd, y(S - emEnd) + 14, '$' + (S - emEnd).toFixed(2), C.down, '#fff', 'end');
+    const clampY = (v) => Math.max(T + 10, Math.min(B - 10, v));
+    pill(svg, xEnd, clampY(y(S + emEnd) - 14), '$' + (S + emEnd).toFixed(2), C.up, '#fff', 'end');
+    pill(svg, xEnd, clampY(y(S - emEnd) + 14), '$' + (S - emEnd).toFixed(2), C.down, '#fff', 'end');
   }
   // breakevens
   for (const be of it.breakevens || []) {
