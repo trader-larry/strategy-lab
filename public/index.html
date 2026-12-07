@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Strategy Lab</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<header id="top">
+  <div class="brand"><img src="icon.svg" alt=""> Strategy Lab</div>
+  <nav id="tabs">
+    <button data-tab="quick" class="on">QuickStrike</button>
+    <button data-tab="scan">Scanner</button>
+    <button data-tab="strategies">Strategies</button>
+    <button data-tab="tracker">Idea Tracker</button>
+    <button data-tab="settings">Settings</button>
+  </nav>
+  <div id="status" class="pill">…</div>
+  <button id="theme" class="ghost" title="Light / dark">☾</button>
+</header>
+
+<main>
+  <!-- QuickStrike: one symbol, one expiration, strikes from the expected move -->
+  <section id="tab-quick" class="tab">
+    <form id="q-form" class="row">
+      <input id="q-symbol" placeholder="Symbol, e.g. COST" autocomplete="off" spellcheck="false" style="width:160px">
+      <button class="primary">Load</button>
+      <span id="q-msg" class="muted"></span>
+    </form>
+    <div id="q-body" class="hidden">
+      <div class="q-head">
+        <div>
+          <div class="q-sym" id="q-sym"></div>
+          <div class="q-price"><span id="q-last"></span> <span id="q-chg"></span></div>
+          <div class="muted small" id="q-src"></div>
+        </div>
+        <div class="q-em card" id="q-em"></div>
+      </div>
+      <div class="q-ask">
+        <div class="q-question" id="q-question"></div>
+        <label class="q-exp">Expiry <select id="q-exp"></select></label>
+      </div>
+      <div class="dirs" id="q-dirs">
+        <button data-dir="bullish" class="dir bull on"><b>Bullish</b><span>Up</span><i>↗</i></button>
+        <button data-dir="neutral" class="dir neut"><b>Neutral</b><span>Range</span><i>∼</i></button>
+        <button data-dir="bearish" class="dir bear"><b>Bearish</b><span>Down</span><i>↘</i></button>
+      </div>
+      <div id="q-cards" class="cards"></div>
+    </div>
+  </section>
+
+  <!-- Scanner -->
+  <section id="tab-scan" class="tab hidden">
+    <div class="split">
+      <div class="card side">
+        <h3>Watchlist</h3>
+        <p class="muted small">Symbols every strategy scans, unless the strategy lists its own.</p>
+        <textarea id="watchlist" rows="10" spellcheck="false"></textarea>
+        <button id="scan-run" class="primary wide">Run scan</button>
+        <label class="check"><input type="checkbox" id="scan-fails"> Show ideas that missed the filters</label>
+        <div id="scan-msg" class="muted small"></div>
+      </div>
+      <div class="grow">
+        <div id="scan-results"><p class="muted">Run a scan to see trade ideas from your enabled strategies.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Strategies -->
+  <section id="tab-strategies" class="tab hidden">
+    <div class="row">
+      <button id="st-add" class="primary">+ New strategy</button>
+      <button id="st-reset" class="ghost">Add the starter strategies</button>
+      <span class="muted small">Changes save automatically.</span>
+    </div>
+    <div id="st-list" class="st-list"></div>
+  </section>
+
+  <!-- Tracker -->
+  <section id="tab-tracker" class="tab hidden">
+    <div class="row">
+      <button id="tr-mark" class="primary">Update marks</button>
+      <button id="tr-csv" class="ghost">Export CSV</button>
+      <select id="tr-filter"><option value="all">All ideas</option><option value="open">Open</option><option value="closed">Closed</option></select>
+      <span id="tr-msg" class="muted small"></span>
+    </div>
+    <h3>By strategy</h3>
+    <div id="tr-summary"></div>
+    <h3>Ideas</h3>
+    <div id="tr-list"></div>
+  </section>
+
+  <!-- Settings -->
+  <section id="tab-settings" class="tab hidden">
+    <div class="card narrow">
+      <h3>tastytrade login (market data only)</h3>
+      <p class="muted small">With a login, option chains, IV rank, earnings and real bid/ask come from tastytrade.
+        Without one, prices come free and delayed from Yahoo Finance and option prices are <b>model</b> estimates.
+        The login is saved only in <code>config.json</code> next to the app and is used only to read market data.
+        It's the same Client Secret and Refresh Token as in Desktop Charts.</p>
+      <label>Client secret <input id="cfg-secret" type="password" autocomplete="off"></label>
+      <label>Refresh token <input id="cfg-refresh" type="password" autocomplete="off"></label>
+      <div class="row"><button id="cfg-save" class="primary">Save login</button><button id="cfg-clear" class="ghost">Remove login</button><span id="cfg-msg" class="small"></span></div>
+    </div>
+    <div class="card narrow">
+      <h3>How the numbers are worked out</h3>
+      <ul class="small">
+        <li><b>Expected move</b> = price × IV of the expiration × √(days ÷ 365): one standard deviation, the same as the Desktop Charts indicator.</li>
+        <li><b>Strikes</b>: at the money, and the strikes nearest the expected-move edges (times the strategy's multiplier). Wings are a number of strikes further out.</li>
+        <li><b>Price</b>: the mid of bid and ask (or the natural price if the strategy says so). Legs with no market use tastytrade's theoretical price.</li>
+        <li><b>PoP</b>: the chance the stock finishes where the trade makes money at expiration, from the expiration's implied volatility (lognormal).</li>
+        <li><b>Max loss / max gain</b> are for one contract (×100), held to expiration.</li>
+        <li><b>Tracker</b>: ideas are paper only. Marks re-price each leg at mid; at expiration the idea settles at that day's close.</li>
+      </ul>
+    </div>
+  </section>
+</main>
+<div id="toast" class="hidden"></div>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

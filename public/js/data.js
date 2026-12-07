@@ -1,0 +1,187 @@
+// Market data for the app: status, metrics, chains, underlying prices and option prices,
+// live from tastytrade (REST via the local server + DXLink) or modeled from free data.
+import { DxLink } from './dxlink.js';
+import { bsPrice, yearsTo, ivForExpiry, expectedMove, payoffAt, expiryTime } from './math.js';
+import { TEMPLATES, pickExpiration, buildLegs, evaluate, legPrice } from './strategies.js';
+
+export let status = { mode: 'free' };
+const dx = new DxLink();
+
+async function getJSON(url) {
+  const r = await fetch(url);
+  const j = await r.json().catch(() => null);
+  if (!r.ok) throw new Error(j?.error || `${url} -> ${r.status}`);
+  return j;
+}
+export async function loadStatus() { status = await getJSON('/api/status'); return status; }
+export const live = () => status.mode === 'live';
+
+export function getMetrics(symbols) { return getJSON('/api/metrics?symbols=' + encodeURIComponent(symbols.join(','))); }
+export function getChain(symbol) { return getJSON('/api/chain?symbol=' + encodeURIComponent(symbol)); }
+
+async function pool(items, n, fn) {
+  const out = new Array(items.length); let i = 0;
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) { const k = i++; out[k] = await fn(items[k], k); } }));
+  return out;
+}
+
+// Underlying prices: Map(symbol -> { last, prevClose, source })
+export async function underlyingPrices(symbols) {
+  const out = new Map();
+  if (live()) {
+    try {
+      const snap = await dx.snapshot(symbols.map((s) => ({ symbol: s, kind: 'stock' })), 5000);
+      for (const s of symbols) {
+        const q = snap.get(s) || {};
+        const last = q.last > 0 ? q.last : q.mid > 0 ? q.mid : q.dayClose > 0 ? q.dayClose : null;
+        if (last) out.set(s, { last, prevClose: q.prevClose, source: 'tastytrade' });
+      }
+    } catch (e) { console.warn('DXLink underlying snapshot failed', e); }
+  }
+  const missing = symbols.filter((s) => !out.has(s));
+  for (let i = 0; i < missing.length; i += 50) {
+    const list = await getJSON('/api/free/quotes?symbols=' + encodeURIComponent(missing.slice(i, i + 50).join(','))).catch(() => []);
+    for (const q of list) if (q.last > 0) out.set(q.symbol.toUpperCase(), { last: q.last, prevClose: q.prevClose, source: 'yahoo' });
+  }
+  return out;
+}
+
+// Price every leg of every item: item = { legs, S, iv, T }. Sets leg.price/bid/ask/iv and item.priceSource.
+export async function priceLegs(items) {
+  let snap = null;
+  if (live()) {
+    const streamers = [...new Set(items.flatMap((it) => it.legs.map((l) => l.streamer)).filter(Boolean))];
+    if (streamers.length) {
+      snap = new Map();
+      try {
+        for (let i = 0; i < streamers.length; i += 400) {
+          const part = await dx.snapshot(streamers.slice(i, i + 400).map((s) => ({ symbol: s, kind: 'option' })), 8000);
+          for (const [k, v] of part) snap.set(k, v);
+        }
+      } catch (e) { console.warn('DXLink option snapshot failed', e); snap = null; }
+    }
+  }
+  for (const it of items) {
+    const kinds = new Set();
+    for (const l of it.legs) {
+      const q = snap?.get(l.streamer);
+      if (q && (q.mid > 0 || q.theo > 0)) {
+        l.bid = q.bid; l.ask = q.ask; l.iv = q.iv;
+        // no market (bid 0 / ask 0, e.g. far out of the money): tastytrade's theoretical price
+        l.price = q.mid > 0 ? q.mid : q.theo;
+        kinds.add(q.mid > 0 ? 'live' : 'theo');
+      } else {
+        l.price = bsPrice(l.type, it.S, l.strike, it.T, it.iv); l.bid = l.ask = undefined;
+        kinds.add('model');
+      }
+    }
+    // live = every leg has a bid/ask; theo = some legs use tastytrade's theoretical price; model = priced by the app
+    it.priceSource = kinds.has('model') ? (kinds.size > 1 ? 'partial' : 'model') : kinds.has('theo') ? 'theo' : 'live';
+    for (const l of it.legs) l.price = legPrice(l, { price: l.price, bid: l.bid, ask: l.ask }, it.fill);
+  }
+  return items;
+}
+
+// ---------- scanner ----------
+// strategies x symbols -> ideas. onProgress(text)
+export async function scan(strategies, watchlist, onProgress = () => {}) {
+  const jobs = [];
+  for (const s of strategies.filter((x) => x.enabled)) {
+    const syms = (s.symbols || '').trim() ? s.symbols.split(/[\s,]+/) : watchlist;
+    for (const sym of syms) if (sym) jobs.push({ s, sym: sym.trim().toUpperCase() });
+  }
+  const symbols = [...new Set(jobs.map((j) => j.sym))];
+  if (!symbols.length) return { ideas: [], skipped: [] };
+  onProgress(`Loading IV and earnings for ${symbols.length} symbols…`);
+  const [metrics, prices] = await Promise.all([getMetrics(symbols), underlyingPrices(symbols)]);
+  onProgress('Loading option chains…');
+  const chains = new Map();
+  let n = 0;
+  await pool(symbols, 4, async (sym) => {
+    try { chains.set(sym, await getChain(sym)); } catch (e) { chains.set(sym, { error: e.message }); }
+    onProgress(`Loading option chains… ${++n}/${symbols.length}`);
+  });
+  const items = [], skipped = [];
+  for (const { s, sym } of jobs) {
+    const ch = chains.get(sym), m = metrics[sym], S = prices.get(sym)?.last;
+    const skip = (why) => skipped.push({ strategy: s.name, strategyId: s.id, symbol: sym, why });
+    if (!S) { skip('no price'); continue; }
+    if (!ch || ch.error) { skip(ch?.error || 'no option chain'); continue; }
+    const exp = pickExpiration(ch, s);
+    if (!exp) { skip(`no expiration between ${s.dteMin} and ${s.dteMax} days`); continue; }
+    const iv = ivForExpiry(m, exp.date);
+    if (!(iv > 0)) { skip('no implied volatility'); continue; }
+    const T = yearsTo(exp.date), em = expectedMove(S, iv, T);
+    const b = buildLegs(s.template, exp, S, em, s);
+    if (b.error) { skip(b.error); continue; }
+    items.push({ s, symbol: sym, expiry: exp.date, dte: exp.dte, S, prevClose: prices.get(sym)?.prevClose, iv, T, em, legs: b.legs, fill: s.fill,
+      ivRank: m?.ivRank ?? null, earnings: m?.earnings || null, multiplier: ch.multiplier || 100, chainSource: ch.source });
+  }
+  onProgress(`Pricing ${items.length} ideas…`);
+  await priceLegs(items);
+  const ideas = items.map((it) => ({ ...it, ...evaluate(it.s, it), strategyId: it.s.id, strategyName: it.s.name, template: it.s.template }));
+  return { ideas, skipped };
+}
+
+// One symbol, one expiration, several templates (the QuickStrike view)
+export async function quickIdeas(symbol, date, templates, opts = {}) {
+  symbol = symbol.toUpperCase();
+  const [ch, metrics, prices] = await Promise.all([getChain(symbol), getMetrics([symbol]), underlyingPrices([symbol])]);
+  const S = prices.get(symbol)?.last;
+  if (!S) throw new Error(`No price for ${symbol}`);
+  const m = metrics[symbol];
+  const exps = ch.expirations.filter((e) => e.strikes.length && expiryTime(e.date) > Date.now());
+  const exp = exps.find((e) => e.date === date) || exps.reduce((a, b) => (Math.abs(b.dte - 30) < Math.abs(a.dte - 30) ? b : a), exps[0]);
+  if (!exp) throw new Error(`No option expirations for ${symbol}`);
+  const iv = ivForExpiry(m, exp.date);
+  if (!(iv > 0)) throw new Error(`No implied volatility for ${symbol}`);
+  const T = yearsTo(exp.date), em = expectedMove(S, iv, T);
+  const items = [];
+  for (const t of templates) {
+    const s = { id: 'quick-' + t, name: 'QuickStrike ' + TEMPLATES[t].name, template: t, emMult: opts.emMult || 1, wing: opts.wing || 1, fill: opts.fill || 'mid', earnings: 'any' };
+    const b = buildLegs(t, exp, S, em, s);
+    if (b.error) continue;
+    items.push({ s, symbol, expiry: exp.date, dte: exp.dte, S, prevClose: prices.get(symbol)?.prevClose, iv, T, em, legs: b.legs, fill: s.fill,
+      ivRank: m?.ivRank ?? null, earnings: m?.earnings || null, multiplier: ch.multiplier || 100, chainSource: ch.source });
+  }
+  await priceLegs(items);
+  const ideas = items.map((it) => ({ ...it, ...evaluate(it.s, it), strategyId: it.s.id, strategyName: it.s.name, template: it.s.template }));
+  return { symbol, S, prevClose: prices.get(symbol)?.prevClose, iv, em, expiry: exp.date, dte: exp.dte, expirations: exps.map((e) => ({ date: e.date, dte: e.dte })),
+    ivRank: m?.ivRank ?? null, earnings: m?.earnings || null, chainSource: ch.source, ideas };
+}
+
+// ---------- tracker marks ----------
+// Re-price open ideas; settle the ones past expiration at that day's close.
+export async function markIdeas(ideas, onProgress = () => {}) {
+  const now = Date.now();
+  const open = ideas.filter((i) => i.status === 'open');
+  const expired = open.filter((i) => expiryTime(i.expiry) <= now);
+  const running = open.filter((i) => expiryTime(i.expiry) > now);
+  for (const i of expired) {
+    onProgress(`Settling ${i.symbol} ${i.expiry}…`);
+    const c = await getJSON(`/api/close?symbol=${encodeURIComponent(i.symbol)}&date=${i.expiry}`).catch(() => null);
+    if (!c?.close) continue;
+    const pnl = payoffAt(i.legs, i.entry.net, c.close) * i.multiplier;
+    i.status = 'closed';
+    i.result = { date: c.date, settle: c.close, pnl, win: pnl > 0, how: 'expired' };
+    i.marks.push({ at: new Date().toISOString(), S: c.close, pnl, settle: true });
+  }
+  if (running.length) {
+    onProgress(`Marking ${running.length} open ideas…`);
+    const syms = [...new Set(running.map((i) => i.symbol))];
+    const [prices, metrics] = await Promise.all([underlyingPrices(syms), getMetrics(syms)]);
+    const items = running.map((i) => {
+      const S = prices.get(i.symbol)?.last, T = yearsTo(i.expiry);
+      const iv = ivForExpiry(metrics[i.symbol], i.expiry) || i.entry.iv;
+      return { idea: i, S, T, iv, fill: 'mid', legs: i.legs.map((l) => ({ ...l })) };
+    }).filter((x) => x.S);
+    await priceLegs(items);
+    for (const x of items) {
+      const value = x.legs.reduce((a, l) => a + l.qty * l.price, 0);
+      const pnl = (value - x.idea.entry.net) * x.idea.multiplier;
+      x.idea.marks.push({ at: new Date().toISOString(), S: x.S, value, pnl, source: x.priceSource });
+      if (x.idea.marks.length > 400) x.idea.marks.splice(0, x.idea.marks.length - 400);
+    }
+  }
+  return ideas;
+}

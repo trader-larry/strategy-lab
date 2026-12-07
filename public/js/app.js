@@ -1,0 +1,369 @@
+// Strategy Lab UI: QuickStrike, Scanner, Strategies, Idea Tracker, Settings.
+import * as data from './data.js';
+import { TEMPLATES, QUICK, newStrategy, defaultStrategies, legsText } from './strategies.js';
+import { expiryTime } from './math.js';
+
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const money = (v, d = 0) => (v == null ? '—' : (v < 0 ? '-' : '') + '$' + Math.abs(v).toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d }));
+const pct = (v, d = 0) => (v == null || !isFinite(v) ? '—' : (v * 100).toFixed(d) + '%');
+const px = (v) => (v == null || !isFinite(v) ? '—' : v.toFixed(2));
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const day = (d) => { const [y, m, dd] = d.split('-').map(Number); return `${MON[m - 1]} ${dd}` + (y !== new Date().getFullYear() ? ` '${String(y).slice(2)}` : ''); };
+const SRC_TEXT = { live: 'live bid/ask', theo: 'some legs theoretical', partial: 'some legs modeled', model: 'model price' };
+
+function toast(msg, ms = 2500) { const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.add('hidden'), ms); }
+
+// ---------- saved data ----------
+const state = { strategies: [], ideas: [], settings: { watchlist: ['SPY', 'QQQ', 'IWM', 'AAPL', 'MSFT', 'NVDA', 'AMZN', 'META', 'GOOGL', 'TSLA', 'AVGO', 'COST'] } };
+const saveTimers = {};
+async function load(name) { const r = await fetch('/api/store/' + name); return r.ok ? r.json() : null; }
+function save(name, now = false) {
+  clearTimeout(saveTimers[name]);
+  const go = () => fetch('/api/store/' + name, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(state[name]) })
+    .then((r) => { if (!r.ok) throw new Error(r.status); }).catch((e) => toast('Could not save ' + name + ': ' + e.message));
+  if (now) return go();
+  saveTimers[name] = setTimeout(go, 400);
+}
+
+// ---------- tracking ideas ----------
+const ideaKey = (i) => `${i.strategyId}|${i.symbol}|${i.expiry}|${legsText(i.legs)}`;
+function trackIdea(it, auto = false) {
+  const key = ideaKey(it);
+  if (state.ideas.some((x) => x.status === 'open' && ideaKey(x) === key)) return false;
+  state.ideas.push({
+    id: 'i' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), createdAt: new Date().toISOString(), auto,
+    strategyId: it.strategyId, strategyName: it.strategyName, template: it.template, symbol: it.symbol, expiry: it.expiry, dteAtEntry: it.dte,
+    multiplier: it.multiplier || 100,
+    legs: it.legs.map((l) => ({ type: l.type, strike: l.strike, qty: l.qty, streamer: l.streamer, symbol: l.symbol, price: l.price, bid: l.bid, ask: l.ask })),
+    entry: { S: it.S, net: it.net, credit: it.credit, debit: it.debit, iv: it.iv, em: it.em, ivRank: it.ivRank, pop: it.pop, maxGain: it.maxGain, maxLoss: it.maxLoss,
+      breakevens: it.breakevens, rr: it.rr, priceSource: it.priceSource },
+    earnings: it.earnings, status: 'open', marks: [], result: null, notes: '',
+  });
+  save('ideas');
+  return true;
+}
+
+// ---------- status ----------
+async function refreshStatus() {
+  const s = await data.loadStatus().catch(() => ({ mode: 'free' }));
+  const el = $('#status');
+  el.className = 'pill ' + (s.mode === 'live' ? 'live' : 'free');
+  el.textContent = s.mode === 'live' ? 'tastytrade data' : s.configured ? 'tastytrade login failed: free data' : 'Free data · model prices';
+  el.title = s.error || (s.mode === 'live' ? 'Option chains, IV rank and bid/ask from tastytrade' : 'Add your tastytrade login under Settings for real option prices');
+}
+
+// ---------- tabs ----------
+function showTab(name) {
+  $$('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
+  $$('.tab').forEach((t) => t.classList.toggle('hidden', t.id !== 'tab-' + name));
+  if (name === 'strategies') renderStrategies();
+  if (name === 'tracker') renderTracker();
+  localStorage.setItem('sl-tab', name);
+}
+$('#tabs').onclick = (e) => { const b = e.target.closest('button'); if (b) showTab(b.dataset.tab); };
+
+// ---------- idea card ----------
+function ideaCard(it, { title } = {}) {
+  const t = TEMPLATES[it.template];
+  const be = it.breakevens.map((b) => b.toFixed(2)).join(' / ') || '—';
+  const price = it.net < 0 ? `${px(-it.net)} credit` : `${px(it.net)} debit`;
+  const el = document.createElement('div');
+  el.className = 'idea';
+  el.innerHTML = `
+    <h4>${esc(title || t.name)} <span class="tag ${t.dir}">${t.dir}</span><span class="tag src ${it.priceSource}" title="${esc(SRC_TEXT[it.priceSource])}">${esc(it.priceSource)}</span></h4>
+    <div class="stats">
+      <div class="loss"><b>${it.maxLoss == null ? 'Uncapped' : Math.round(it.maxLoss).toLocaleString()}</b><span>Max Loss</span></div>
+      <div class="gain"><b>${it.maxGain == null ? 'Uncapped' : Math.round(it.maxGain).toLocaleString()}</b><span>Max Gain</span></div>
+      <div><b>${pct(it.pop)}</b><span>PoP</span></div>
+    </div>
+    <div class="foot">
+      <span class="legs">${esc(legsText(it.legs))} · ${day(it.expiry)}</span>
+      <span class="muted">${price} · breakeven ${be}</span>
+      <button class="small track">Track idea</button>
+    </div>`;
+  el.querySelector('.track').onclick = (e) => {
+    const ok = trackIdea(it);
+    e.target.textContent = ok ? 'Tracked ✓' : 'Already tracked'; e.target.disabled = true;
+  };
+  return el;
+}
+
+// ---------- QuickStrike ----------
+const quick = { symbol: null, date: null, dir: 'bullish', res: null };
+async function loadQuick() {
+  const sym = $('#q-symbol').value.trim().toUpperCase();
+  if (!sym) return;
+  $('#q-msg').textContent = `Loading ${sym}…`;
+  try {
+    if (sym !== quick.symbol) quick.date = null;
+    const res = await data.quickIdeas(sym, quick.date, QUICK[quick.dir]);
+    quick.symbol = sym; quick.date = res.expiry; quick.res = res;
+    localStorage.setItem('sl-quick', sym);
+    renderQuick(); $('#q-msg').textContent = '';
+  } catch (e) { $('#q-msg').textContent = e.message; }
+}
+function renderQuick() {
+  const r = quick.res; if (!r) return;
+  $('#q-body').classList.remove('hidden');
+  $('#q-sym').textContent = r.symbol;
+  $('#q-last').textContent = r.S.toFixed(2);
+  const ch = r.prevClose > 0 ? r.S - r.prevClose : null;
+  $('#q-chg').className = ch >= 0 ? 'up' : 'down';
+  $('#q-chg').textContent = ch == null ? '' : `${ch >= 0 ? '+' : ''}${ch.toFixed(2)} (${(ch / r.prevClose * 100).toFixed(2)}%)`;
+  $('#q-src').textContent = `IV ${pct(r.iv, 1)} for ${day(r.expiry)}` + (r.ivRank != null ? ` · IV rank ${pct(r.ivRank)}` : '') +
+    (r.chainSource === 'model' ? ' · model strikes and prices (no tastytrade login)' : '');
+  const lo = r.S - r.em, hi = r.S + r.em;
+  let earn = '';
+  if (r.earnings?.date && r.earnings.date <= r.expiry) {
+    const f = Math.max(0, Math.min(1, (expiryTime(r.earnings.date) - Date.now()) / (expiryTime(r.expiry) - Date.now())));
+    earn = `<div class="earn" style="left:${(f * 100).toFixed(1)}%" title="Earnings ${esc(r.earnings.date)}${r.earnings.when ? ' ' + esc(r.earnings.when) : ''}${r.earnings.estimated ? ' (estimated)' : ''}">E</div>`;
+  }
+  $('#q-em').innerHTML = `<b>${day(r.expiry)} expected move</b> <span class="muted">±${r.em.toFixed(2)} (${pct(r.em / r.S, 1)})</span>
+    <div class="em-bar"><div class="line"></div>
+      <div class="tick" style="left:0"><b class="down">${lo.toFixed(2)}</b></div>
+      <div class="tick" style="left:50%"><b>${r.S.toFixed(2)}</b></div>
+      <div class="tick" style="left:100%"><b class="up">${hi.toFixed(2)}</b></div>
+      <div class="dot" style="left:50%"></div>${earn}
+    </div>
+    <div class="muted small">Where the options market thinks ${esc(r.symbol)} will be by ${day(r.expiry)} (1 standard deviation).${r.earnings?.date ? ` Earnings ${day(r.earnings.date)}.` : ''}</div>`;
+  $('#q-question').textContent = `Will ${r.symbol} move up, down, or sideways?`;
+  $('#q-exp').innerHTML = r.expirations.slice(0, 40).map((e) => `<option value="${e.date}" ${e.date === r.expiry ? 'selected' : ''}>${day(e.date)} (${e.dte}d)</option>`).join('');
+  $$('#q-dirs .dir').forEach((b) => b.classList.toggle('on', b.dataset.dir === quick.dir));
+  const cards = $('#q-cards'); cards.innerHTML = '';
+  for (const it of r.ideas) cards.append(ideaCard(it));
+  if (!r.ideas.length) cards.innerHTML = '<p class="muted">Not enough strikes for these trades at this expiration.</p>';
+}
+$('#q-form').onsubmit = (e) => { e.preventDefault(); loadQuick(); };
+$('#q-exp').onchange = (e) => { quick.date = e.target.value; loadQuick(); };
+$('#q-dirs').onclick = (e) => { const b = e.target.closest('.dir'); if (!b) return; quick.dir = b.dataset.dir; $$('#q-dirs .dir').forEach((x) => x.classList.toggle('on', x === b)); loadQuick(); };
+
+// ---------- Scanner ----------
+let lastScan = null;
+$('#watchlist').oninput = (e) => {
+  state.settings.watchlist = e.target.value.split(/[\s,]+/).map((s) => s.trim().toUpperCase()).filter(Boolean);
+  save('settings');
+};
+$('#scan-fails').onchange = () => renderScan();
+$('#scan-run').onclick = async () => {
+  const btn = $('#scan-run'); btn.disabled = true;
+  const msg = $('#scan-msg');
+  try {
+    const t0 = Date.now();
+    lastScan = await data.scan(state.strategies, state.settings.watchlist, (m) => { msg.textContent = m; });
+    lastScan.at = new Date();
+    let auto = 0;
+    const byId = new Map(state.strategies.map((s) => [s.id, s]));
+    for (const it of lastScan.ideas) if (!it.fails.length && byId.get(it.strategyId)?.autoTrack && trackIdea(it, true)) auto++;
+    const pass = lastScan.ideas.filter((i) => !i.fails.length).length;
+    msg.textContent = `${pass} ideas passed of ${lastScan.ideas.length} checked in ${((Date.now() - t0) / 1000).toFixed(1)}s` + (auto ? ` · ${auto} auto-tracked` : '');
+    renderScan();
+  } catch (e) { msg.textContent = 'Scan failed: ' + e.message; }
+  btn.disabled = false;
+};
+function renderScan() {
+  if (!lastScan) return;
+  const showFails = $('#scan-fails').checked;
+  const box = $('#scan-results'); box.innerHTML = '';
+  const enabled = state.strategies.filter((s) => s.enabled);
+  if (!enabled.length) { box.innerHTML = '<p class="muted">No strategies are turned on. Turn some on in the Strategies tab.</p>'; return; }
+  for (const s of enabled) {
+    const rows = lastScan.ideas.filter((i) => i.strategyId === s.id && (showFails || !i.fails.length))
+      .sort((a, b) => (a.fails.length - b.fails.length) || (b.pop - a.pop));
+    const t = TEMPLATES[s.template];
+    const h = document.createElement('div'); h.className = 'group-h';
+    const passN = lastScan.ideas.filter((i) => i.strategyId === s.id && !i.fails.length).length;
+    h.innerHTML = `<h3 style="margin:0">${esc(s.name)}</h3><span class="tag ${t.dir}">${esc(t.name)}</span><span class="muted small">${passN} passed</span>`;
+    box.append(h);
+    if (!rows.length) { const p = document.createElement('p'); p.className = 'muted small'; p.textContent = 'No ideas met the filters.'; box.append(p); continue; }
+    const tbl = document.createElement('table');
+    tbl.innerHTML = `<thead><tr><th>Symbol</th><th class="num">Price</th><th>Expiry</th><th>Legs</th><th class="num">Cr / Db</th><th class="num">Max loss</th><th class="num">Max gain</th>
+      <th class="num">PoP</th><th class="num">R/R</th><th class="num">Breakeven</th><th class="num">IV</th><th class="num">IVR</th><th>Earnings</th><th>Data</th><th></th></tr></thead><tbody></tbody>`;
+    const tb = tbl.querySelector('tbody');
+    for (const it of rows) {
+      const tr = document.createElement('tr'); if (it.fails.length) tr.className = 'fail';
+      const earnIn = it.earnings?.date && it.earnings.date <= it.expiry;
+      tr.innerHTML = `<td><b>${esc(it.symbol)}</b></td><td class="num">${px(it.S)}</td><td>${day(it.expiry)} <span class="muted">${it.dte}d</span></td><td>${esc(legsText(it.legs))}</td>
+        <td class="num">${it.net < 0 ? px(-it.net) + ' cr' : px(it.net) + ' db'}</td><td class="num down">${it.maxLoss == null ? 'Uncapped' : money(it.maxLoss)}</td>
+        <td class="num up">${it.maxGain == null ? 'Uncapped' : money(it.maxGain)}</td><td class="num"><b>${pct(it.pop)}</b></td><td class="num">${it.rr == null ? '—' : it.rr.toFixed(2)}</td>
+        <td class="num">${it.breakevens.map((b) => b.toFixed(2)).join(' / ')}</td><td class="num">${pct(it.iv)}</td><td class="num">${pct(it.ivRank)}</td>
+        <td>${it.earnings?.date ? (earnIn ? '<b>' : '') + day(it.earnings.date) + (earnIn ? '</b>' : '') : ''}</td><td><span class="tag ${it.priceSource}" title="${esc(SRC_TEXT[it.priceSource])}">${it.priceSource}</span></td>
+        <td>${it.fails.length ? `<span class="why">${esc(it.fails.join('; '))}</span>` : '<button class="small track">Track</button>'}</td>`;
+      const b = tr.querySelector('.track');
+      if (b) b.onclick = () => { b.textContent = trackIdea(it) ? 'Tracked ✓' : 'Already'; b.disabled = true; };
+      tb.append(tr);
+    }
+    const wrap = document.createElement('div'); wrap.className = 'tbl-wrap'; wrap.append(tbl); box.append(wrap);
+  }
+  if (lastScan.skipped.length) {
+    const d = document.createElement('details'); d.style.marginTop = '16px';
+    d.innerHTML = `<summary class="muted small">${lastScan.skipped.length} symbol/strategy pairs skipped</summary><ul class="small">${lastScan.skipped.map((s) => `<li>${esc(s.symbol)} · ${esc(s.strategy)}: ${esc(s.why)}</li>`).join('')}</ul>`;
+    box.append(d);
+  }
+}
+
+// ---------- Strategies ----------
+const PCT_FIELDS = new Set(['ivRankMin', 'ivRankMax', 'minPop']);
+function field(s, key, label, type = 'number', extra = '') {
+  let v = s[key];
+  if (PCT_FIELDS.has(key) && v != null) v = +(v * 100).toFixed(2);
+  return `<label>${label}<input type="${type}" data-k="${key}" value="${v ?? ''}" ${extra}></label>`;
+}
+function renderStrategies() {
+  const list = $('#st-list'); list.innerHTML = '';
+  if (!state.strategies.length) list.innerHTML = '<p class="muted">No strategies yet.</p>';
+  for (const s of state.strategies) {
+    const card = document.createElement('div'); card.className = 'card st'; card.dataset.id = s.id;
+    card.innerHTML = `
+      <div class="st-head"><input type="checkbox" data-k="enabled" ${s.enabled ? 'checked' : ''} title="Include in scans">
+        <input type="text" data-k="name" value="${esc(s.name)}">
+        <button class="small ghost dup" title="Duplicate">⧉</button><button class="small ghost del" title="Delete">✕</button></div>
+      <label class="two">Trade<select data-k="template">${Object.entries(TEMPLATES).map(([id, t]) => `<option value="${id}" ${id === s.template ? 'selected' : ''}>${esc(t.name)} (${t.dir})</option>`).join('')}</select></label>
+      <label>Price at<select data-k="fill"><option value="mid" ${s.fill === 'mid' ? 'selected' : ''}>Mid</option><option value="natural" ${s.fill === 'natural' ? 'selected' : ''}>Natural</option></select></label>
+      <label class="full">Symbols <span class="muted">(blank = the scanner's watchlist)</span><input type="text" data-k="symbols" value="${esc(s.symbols)}" placeholder="e.g. SPY QQQ IWM"></label>
+      <fieldset><legend>Expiration and strikes</legend>
+        ${field(s, 'dteMin', 'Min DTE')}${field(s, 'dteMax', 'Max DTE')}${field(s, 'dteTarget', 'Target DTE')}
+        ${field(s, 'emMult', 'Short strike × EM', 'number', 'step="0.05" min="0.1"')}${field(s, 'wing', 'Wing (strikes)', 'number', 'step="1" min="1"')}
+        <label>Earnings<select data-k="earnings">${[['any', 'Any'], ['avoid', 'Avoid before expiry'], ['only', 'Only with earnings']].map(([v, t]) => `<option value="${v}" ${s.earnings === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+      </fieldset>
+      <fieldset><legend>Filters (blank = no filter)</legend>
+        ${field(s, 'ivRankMin', 'IV rank min %')}${field(s, 'ivRankMax', 'IV rank max %')}${field(s, 'minPop', 'Min PoP %')}
+        ${field(s, 'minCredit', 'Min credit $', 'number', 'step="0.05"')}${field(s, 'maxDebit', 'Max debit $', 'number', 'step="0.05"')}${field(s, 'maxLoss', 'Max loss $')}
+        ${field(s, 'minRR', 'Min reward/risk', 'number', 'step="0.05"')}
+      </fieldset>
+      <label class="check full"><input type="checkbox" data-k="autoTrack" ${s.autoTrack ? 'checked' : ''}> Track every idea that passes, automatically, when a scan runs</label>
+      <label class="full">Notes<input type="text" data-k="notes" value="${esc(s.notes)}"></label>`;
+    card.oninput = card.onchange = (e) => {
+      const k = e.target.dataset.k; if (!k) return;
+      let v = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+      if (e.target.type === 'number') { v = v === '' ? null : Number(v); if (PCT_FIELDS.has(k) && v != null) v /= 100; }
+      s[k] = v; save('strategies');
+    };
+    card.querySelector('.del').onclick = () => { if (!confirmInline(card)) return; state.strategies = state.strategies.filter((x) => x !== s); save('strategies'); renderStrategies(); };
+    card.querySelector('.dup').onclick = () => { const c = newStrategy({ ...s, id: undefined, name: s.name + ' (copy)' }); c.id = newStrategy().id; state.strategies.push(c); save('strategies'); renderStrategies(); };
+    list.append(card);
+  }
+}
+// Delete needs a second click (no browser dialogs)
+function confirmInline(card) {
+  const b = card.querySelector('.del');
+  if (b.dataset.armed) return true;
+  b.dataset.armed = '1'; b.textContent = 'Delete?'; setTimeout(() => { delete b.dataset.armed; b.textContent = '✕'; }, 3000);
+  return false;
+}
+$('#st-add').onclick = () => { state.strategies.unshift(newStrategy()); save('strategies'); renderStrategies(); };
+$('#st-reset').onclick = () => {
+  const have = new Set(state.strategies.map((s) => s.id));
+  const add = defaultStrategies().filter((s) => !have.has(s.id));
+  state.strategies.push(...add); save('strategies'); renderStrategies(); toast(add.length ? `Added ${add.length} starter strategies` : 'The starter strategies are already here');
+};
+
+// ---------- Tracker ----------
+const curPnl = (i) => (i.status === 'closed' ? i.result?.pnl : i.marks[i.marks.length - 1]?.pnl);
+function renderTracker() {
+  const ideas = state.ideas;
+  // summary by strategy
+  const groups = new Map();
+  for (const i of ideas) {
+    const g = groups.get(i.strategyId) || { name: i.strategyName, n: 0, open: 0, closed: 0, wins: 0, popSum: 0, closedPopSum: 0, pnl: 0, openPnl: 0 };
+    g.n++; g.popSum += i.entry.pop || 0;
+    if (i.status === 'closed') { g.closed++; g.closedPopSum += i.entry.pop || 0; g.pnl += i.result.pnl; if (i.result.win) g.wins++; }
+    else { g.open++; g.openPnl += curPnl(i) || 0; }
+    groups.set(i.strategyId, g);
+  }
+  $('#tr-summary').innerHTML = !groups.size ? '<p class="muted">No ideas tracked yet. Use “Track idea” in QuickStrike or the Scanner, or turn on auto-track in a strategy.</p>' :
+    `<table><thead><tr><th>Strategy</th><th class="num">Ideas</th><th class="num">Open</th><th class="num">Closed</th><th class="num">Win rate</th><th class="num">Avg PoP at entry (closed)</th>
+      <th class="num">Closed P&amp;L</th><th class="num">Open P&amp;L</th></tr></thead><tbody>${[...groups.values()].map((g) => `<tr><td>${esc(g.name)}</td><td class="num">${g.n}</td><td class="num">${g.open}</td>
+      <td class="num">${g.closed}</td><td class="num">${g.closed ? pct(g.wins / g.closed) : '—'}</td><td class="num">${g.closed ? pct(g.closedPopSum / g.closed) : '—'}</td>
+      <td class="num ${g.pnl >= 0 ? 'up' : 'down'}">${g.closed ? money(g.pnl) : '—'}</td><td class="num ${g.openPnl >= 0 ? 'up' : 'down'}">${g.open ? money(g.openPnl) : '—'}</td></tr>`).join('')}</tbody></table>`;
+  const filter = $('#tr-filter').value;
+  const rows = ideas.filter((i) => filter === 'all' || i.status === filter).sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+  if (!rows.length) { $('#tr-list').innerHTML = '<p class="muted">Nothing here yet.</p>'; return; }
+  const tbl = document.createElement('table');
+  tbl.innerHTML = `<thead><tr><th>Added</th><th>Symbol</th><th>Strategy</th><th>Legs</th><th>Expiry</th><th class="num">Entry</th><th class="num">Entry price</th><th class="num">Max loss</th>
+    <th class="num">Max gain</th><th class="num">PoP</th><th class="num">Now</th><th class="num">P&amp;L</th><th>Status</th><th></th></tr></thead><tbody></tbody>`;
+  const tb = tbl.querySelector('tbody');
+  for (const i of rows) {
+    const last = i.marks[i.marks.length - 1];
+    const pnl = curPnl(i);
+    const tr = document.createElement('tr');
+    const st = i.status === 'closed' ? `<span class="tag ${i.result.win ? 'bullish' : 'bearish'}">${i.result.win ? 'win' : 'loss'}</span> <span class="muted small">${i.result.how === 'expired' ? 'settled ' + px(i.result.settle) : 'closed'}</span>`
+      : `<span class="tag">open</span> <span class="muted small">${last ? new Date(last.at).toLocaleDateString() : 'not marked'}</span>`;
+    tr.innerHTML = `<td>${new Date(i.createdAt).toLocaleDateString()}${i.auto ? ' <span class="tag" title="Tracked automatically by a scan">auto</span>' : ''}</td><td><b>${esc(i.symbol)}</b></td>
+      <td>${esc(i.strategyName)}</td><td>${esc(legsText(i.legs))}</td><td>${day(i.expiry)}</td><td class="num">${px(i.entry.S)}</td>
+      <td class="num">${i.entry.net < 0 ? px(-i.entry.net) + ' cr' : px(i.entry.net) + ' db'}</td><td class="num">${i.entry.maxLoss == null ? 'Uncapped' : money(i.entry.maxLoss)}</td>
+      <td class="num">${i.entry.maxGain == null ? 'Uncapped' : money(i.entry.maxGain)}</td><td class="num">${pct(i.entry.pop)}</td>
+      <td class="num">${last ? px(last.S) : '—'}</td><td class="num ${pnl >= 0 ? 'up' : 'down'}">${pnl == null ? '—' : money(pnl)}</td><td>${st}</td>
+      <td>${i.status === 'open' ? '<button class="small ghost close" title="Close this paper idea at its last mark">Close</button> ' : ''}<button class="small ghost del" title="Delete">✕</button></td>`;
+    const c = tr.querySelector('.close');
+    if (c) c.onclick = () => {
+      if (!last) return toast('Update marks first, so there is a price to close at');
+      i.status = 'closed'; i.result = { date: last.at.slice(0, 10), settle: last.S, pnl: last.pnl, win: last.pnl > 0, how: 'closed early' };
+      save('ideas'); renderTracker();
+    };
+    tr.querySelector('.del').onclick = (e) => {
+      const b = e.target; if (!b.dataset.armed) { b.dataset.armed = 1; b.textContent = 'Delete?'; return; }
+      state.ideas = state.ideas.filter((x) => x !== i); save('ideas'); renderTracker();
+    };
+    tb.append(tr);
+  }
+  $('#tr-list').innerHTML = '<div class="tbl-wrap"></div>'; $('#tr-list').firstChild.append(tbl);
+}
+$('#tr-filter').onchange = renderTracker;
+$('#tr-mark').onclick = async () => {
+  const b = $('#tr-mark'); b.disabled = true;
+  try { await data.markIdeas(state.ideas, (m) => { $('#tr-msg').textContent = m; }); await save('ideas', true); $('#tr-msg').textContent = 'Marked ' + new Date().toLocaleTimeString(); }
+  catch (e) { $('#tr-msg').textContent = 'Marking failed: ' + e.message; }
+  b.disabled = false; renderTracker();
+};
+$('#tr-csv').onclick = () => {
+  const head = ['added', 'symbol', 'strategy', 'template', 'legs', 'expiry', 'entry_price', 'entry_net', 'max_loss', 'max_gain', 'pop', 'iv', 'iv_rank', 'status', 'last_price', 'pnl', 'result'];
+  const lines = [head.join(',')];
+  for (const i of state.ideas) {
+    const last = i.marks[i.marks.length - 1];
+    lines.push([i.createdAt, i.symbol, i.strategyName, i.template, legsText(i.legs), i.expiry, i.entry.S, i.entry.net.toFixed(2), i.entry.maxLoss ?? '', i.entry.maxGain ?? '',
+      i.entry.pop?.toFixed(3), i.entry.iv?.toFixed(3), i.entry.ivRank ?? '', i.status, last?.S ?? '', curPnl(i)?.toFixed(2) ?? '', i.result ? (i.result.win ? 'win' : 'loss') : '']
+      .map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','));
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv' }));
+  a.download = `strategy-lab-ideas-${new Date().toISOString().slice(0, 10)}.csv`; a.click();
+};
+
+// ---------- Settings ----------
+async function postConfig(body) {
+  const r = await fetch('/api/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  return r.json();
+}
+$('#cfg-save').onclick = async () => {
+  const body = { clientSecret: $('#cfg-secret').value.trim(), refreshToken: $('#cfg-refresh').value.trim() };
+  if (!body.clientSecret || !body.refreshToken) { $('#cfg-msg').textContent = 'Paste both values.'; return; }
+  $('#cfg-msg').textContent = 'Checking…';
+  const j = await postConfig(body).catch((e) => ({ ok: false, error: e.message }));
+  $('#cfg-msg').textContent = j.ok ? 'Saved. Using tastytrade data.' : 'Saved, but the login failed: ' + j.error;
+  $('#cfg-secret').value = $('#cfg-refresh').value = '';
+  refreshStatus();
+};
+$('#cfg-clear').onclick = async () => { await postConfig({ clear: true }); $('#cfg-msg').textContent = 'Login removed.'; refreshStatus(); };
+
+// ---------- theme ----------
+function setTheme(t) { document.documentElement.dataset.theme = t; localStorage.setItem('sl-theme', t); }
+setTheme(localStorage.getItem('sl-theme') || 'light');
+$('#theme').onclick = () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+
+// ---------- start ----------
+(async function start() {
+  await refreshStatus();
+  const [st, ideas, settings] = await Promise.all([load('strategies'), load('ideas'), load('settings')]);
+  if (Array.isArray(st)) state.strategies = st; else { state.strategies = defaultStrategies(); save('strategies'); }
+  if (Array.isArray(ideas)) state.ideas = ideas;
+  if (settings) state.settings = { ...state.settings, ...settings };
+  $('#watchlist').value = state.settings.watchlist.join('\n');
+  showTab(localStorage.getItem('sl-tab') || 'quick');
+  const qs = localStorage.getItem('sl-quick');
+  if (qs) { $('#q-symbol').value = qs; loadQuick(); }
+  // Mark open ideas once a day when the app opens
+  const lastMark = Math.max(0, ...state.ideas.flatMap((i) => i.marks.map((m) => Date.parse(m.at))));
+  if (state.ideas.some((i) => i.status === 'open') && new Date(lastMark).toDateString() !== new Date().toDateString()) $('#tr-mark').click();
+})();

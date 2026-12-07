@@ -1,0 +1,9 @@
+{
+  "name": "strategy-lab",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Options strategy idea generation: QuickStrike trade ideas from the expected move, a strategy scanner and a paper idea tracker (tastytrade market data)",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" }
+}
