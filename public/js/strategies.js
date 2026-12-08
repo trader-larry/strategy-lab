@@ -15,15 +15,18 @@ export const TEMPLATES = {
   iron_condor:      { name: 'Iron Condor', dir: 'neutral', legs: [['+', 'P', 'dn-wing'], ['-', 'P', 'dn'], ['-', 'C', 'up'], ['+', 'C', 'up+wing']] },
   iron_fly:         { name: 'Iron Butterfly', dir: 'neutral', legs: [['+', 'P', 'dn'], ['-', 'P', 'atm'], ['-', 'C', 'atm'], ['+', 'C', 'up']] },
   long_straddle:    { name: 'Long Straddle', dir: 'volatile', legs: [['+', 'P', 'atm'], ['+', 'C', 'atm']] },
+  // Buy 100 shares, sell a deep in-the-money call: the call's extrinsic value is the return if called away
+  buy_write:        { name: 'DITM Buy-Write', dir: 'bullish', legs: [['+', 'S', 'stock'], ['-', 'C', 'dn']], quickEmMult: 1.5 },
 };
-export const QUICK = { bullish: ['long_call', 'call_debit_spread', 'bull_put_spread'], neutral: ['iron_condor', 'iron_fly'], bearish: ['long_put', 'put_debit_spread', 'bear_call_spread'] };
+export const QUICK = { bullish: ['long_call', 'call_debit_spread', 'bull_put_spread', 'buy_write'], neutral: ['iron_condor', 'iron_fly'], bearish: ['long_put', 'put_debit_spread', 'bear_call_spread'] };
 
 export function newStrategy(over = {}) {
   return {
     id: 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
     name: 'New strategy', template: 'bull_put_spread', enabled: true, symbols: '',
-    dteMin: 21, dteMax: 45, dteTarget: 30, emMult: 1, wing: 1, fill: 'mid',
+    dteMin: 21, dteMax: 45, dteTarget: 30, emMult: 1, wing: 1, fill: 'mid', strikeMode: 'em', strikePct: 10,
     ivRankMin: null, ivRankMax: null, minPop: null, minCredit: null, maxDebit: null, maxLoss: null, minRR: null,
+    minAnnual: null, minProtection: null, minExtrinsic: null,
     earnings: 'any', autoTrack: false, notes: '', ...over,
   };
 }
@@ -34,7 +37,14 @@ export function defaultStrategies() {
     newStrategy({ id: 'sdef2', name: 'Bear call at the expected move', template: 'bear_call_spread', dteMin: 20, dteMax: 45, dteTarget: 30, minPop: 0.7, minCredit: 0.5 }),
     newStrategy({ id: 'sdef3', name: 'Iron condor, high IV', template: 'iron_condor', dteMin: 30, dteMax: 50, dteTarget: 45, wing: 2, ivRankMin: 0.3, minPop: 0.5, earnings: 'avoid' }),
     newStrategy({ id: 'sdef4', name: 'Call spread to the upper edge', template: 'call_debit_spread', dteMin: 20, dteMax: 45, dteTarget: 30, minRR: 1.2, ivRankMax: 0.5 }),
+    defaultBuyWrite(),
   ];
+}
+
+export function defaultBuyWrite() {
+  return newStrategy({ id: 'sdef5', name: 'DITM Buy-Write', template: 'buy_write', dteMin: 30, dteMax: 60, dteTarget: 45, emMult: 1.5,
+    minAnnual: 0.12, minProtection: 0.08, earnings: 'avoid',
+    notes: 'Buy 100 shares and sell a deep in-the-money call about 1.5 expected moves below the price. Defaults until Larry\'s own rules are in.' });
 }
 
 // Pick the expiration with DTE in [min, max] closest to target.
@@ -45,19 +55,22 @@ export function pickExpiration(chain, s) {
 }
 
 // Concrete legs for a template: [{ type, strike, qty, streamer }] or { error }
-export function buildLegs(templateId, exp, S, em, { emMult = 1, wing = 1 } = {}) {
+export function buildLegs(templateId, exp, S, em, { emMult = 1, wing = 1, strikeMode = 'em', strikePct = 10 } = {}) {
   const t = TEMPLATES[templateId];
   if (!t) return { error: 'unknown template' };
   const ks = exp.strikes;
   const nearest = (x) => ks.reduce((bi, k, i) => (Math.abs(k.strike - x) < Math.abs(ks[bi].strike - x) ? i : bi), 0);
   const atm = nearest(S);
-  let up = nearest(S + em * emMult), dn = nearest(S - em * emMult);
+  // short strikes: price ± expected move × multiplier, or price ± a percent
+  const dist = strikeMode === 'pct' ? S * (strikePct || 0) / 100 : em * emMult;
+  let up = nearest(S + dist), dn = nearest(S - dist);
   if (up <= atm) up = Math.min(ks.length - 1, atm + 1);
   if (dn >= atm) dn = Math.max(0, atm - 1);
   const w = Math.max(1, Math.round(wing));
   const idx = { atm, up, dn, 'up+wing': up + w, 'dn-wing': dn - w };
   const legs = [];
   for (const [side, type, where] of t.legs) {
+    if (type === 'S') { legs.push({ type: 'S', strike: 0, qty: side === '+' ? 1 : -1 }); continue; }
     const i = idx[where];
     if (i < 0 || i >= ks.length) return { error: 'not enough strikes' };
     const k = ks[i];
@@ -86,6 +99,14 @@ export function evaluate(s, ctx) {
     breakevens: a.breakevens, pop: a.pop,
   };
   idea.rr = idea.maxGain != null && idea.maxLoss > 0 ? idea.maxGain / idea.maxLoss : null;
+  // return on the money at risk, per year (for a buy-write: the return if called away, annualized)
+  idea.annual = idea.rr != null && ctx.dte > 0 ? idea.rr * 365 / ctx.dte : null;
+  const call = legs.find((l) => l.type === 'C' && l.qty < 0);
+  if (legs.some((l) => l.type === 'S') && call) {
+    idea.protection = (S - net) / S;                          // how far the stock can fall before a loss
+    idea.extrinsic = call.price - Math.max(0, S - call.strike); // time value of the short call
+    idea.ifCalled = idea.rr;
+  }
   const fails = [];
   const ivr = ctx.ivRank;
   if (s.ivRankMin != null && !(ivr >= s.ivRankMin)) fails.push(ivr == null ? 'no IV rank' : `IV rank ${(ivr * 100).toFixed(0)} < ${(s.ivRankMin * 100).toFixed(0)}`);
@@ -94,6 +115,9 @@ export function evaluate(s, ctx) {
   if (s.minCredit != null && !(idea.credit >= s.minCredit)) fails.push(`credit ${idea.credit.toFixed(2)} < ${s.minCredit}`);
   if (s.maxDebit != null && idea.debit > s.maxDebit) fails.push(`debit ${idea.debit.toFixed(2)} > ${s.maxDebit}`);
   if (s.maxLoss != null && (idea.maxLoss == null || idea.maxLoss > s.maxLoss)) fails.push(`max loss ${idea.maxLoss == null ? 'uncapped' : Math.round(idea.maxLoss)} > ${s.maxLoss}`);
+  if (s.minAnnual != null && !(idea.annual >= s.minAnnual)) fails.push(`return/yr ${idea.annual == null ? '-' : (idea.annual * 100).toFixed(1) + '%'} < ${(s.minAnnual * 100).toFixed(1)}%`);
+  if (s.minProtection != null && !(idea.protection >= s.minProtection)) fails.push(`protection ${idea.protection == null ? '-' : (idea.protection * 100).toFixed(1) + '%'} < ${(s.minProtection * 100).toFixed(1)}%`);
+  if (s.minExtrinsic != null && !(idea.extrinsic >= s.minExtrinsic)) fails.push(`extrinsic ${idea.extrinsic == null ? '-' : idea.extrinsic.toFixed(2)} < ${s.minExtrinsic}`);
   if (s.minRR != null && !(idea.rr >= s.minRR)) fails.push(`reward/risk ${idea.rr == null ? '-' : idea.rr.toFixed(2)} < ${s.minRR}`);
   if (s.earnings !== 'any') {
     const e = ctx.earnings?.date, inside = !!e && e <= ctx.expiry;
@@ -107,5 +131,5 @@ export function evaluate(s, ctx) {
 
 export function legsText(legs) {
   const f = (k) => (Number.isInteger(k) ? k : k.toFixed(k * 2 % 1 === 0 ? 1 : 2));
-  return legs.map((l) => `${l.qty > 0 ? '+' : '-'}${f(l.strike)}${l.type}`).join('/');
+  return legs.map((l) => (l.type === 'S' ? `${l.qty > 0 ? '+' : '-'}${Math.abs(l.qty) * 100}sh` : `${l.qty > 0 ? '+' : '-'}${f(l.strike)}${l.type}`)).join('/');
 }

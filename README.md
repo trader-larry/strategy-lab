@@ -6,8 +6,10 @@ it reads market data only.
 - **Quick Ideas**: pick a symbol, an expiration and Bullish / Neutral / Bearish. Strategy Lab picks strikes
   from the expected move for that expiration and shows each trade's max loss, max gain, PoP, breakeven and
   price.
+- **DITM Buy-Write**: buy 100 shares and sell a deep in-the-money call. Shows return if called (and per year),
+  downside protection and the call's extrinsic value, with filters for each.
 - **Strategies**: saved sets of criteria: the trade (call, call spread, bull put spread, put, put spread,
-  bear call spread, iron condor, iron butterfly, long straddle), DTE range, short strike as a multiple of the
+  bear call spread, iron condor, iron butterfly, long straddle, DITM buy-write), DTE range, short strike as a multiple of the
   expected move, wing width, IV rank range, minimum PoP, credit, reward/risk, max loss and earnings rules.
 - **Watchlists**: as many as you like (Scanner tab). Each strategy scans its own watchlist, or custom symbols.
 - **Scanner**: runs every enabled strategy (or one strategy you pick, even if it's turned off) over each

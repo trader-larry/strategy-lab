@@ -64,6 +64,7 @@ export async function priceLegs(items) {
   for (const it of items) {
     const kinds = new Set();
     for (const l of it.legs) {
+      if (l.type === 'S') { l.price = it.S; l.bid = l.ask = undefined; continue; } // shares at the current price
       const q = snap?.get(l.streamer);
       if (q && (q.mid > 0 || q.theo > 0)) {
         l.bid = q.bid; l.ask = q.ask; l.iv = q.iv;
@@ -207,7 +208,7 @@ export async function quickIdeas(symbol, date, templates, opts = {}) {
   const T = yearsTo(exp.date), em = expectedMove(S, iv, T);
   const items = [];
   for (const t of templates) {
-    const s = { id: 'quick-' + t, name: 'Quick Ideas ' + TEMPLATES[t].name, template: t, emMult: opts.emMult || 1, wing: opts.wing || 1, fill: opts.fill || 'mid', earnings: 'any' };
+    const s = { id: 'quick-' + t, name: 'Quick Ideas ' + TEMPLATES[t].name, template: t, emMult: opts.emMult || TEMPLATES[t].quickEmMult || 1, wing: opts.wing || 1, fill: opts.fill || 'mid', earnings: 'any' };
     const b = buildLegs(t, exp, S, em, s);
     if (b.error) continue;
     items.push({ s, symbol, expiry: exp.date, dte: exp.dte, S, prevClose: prices.get(symbol)?.prevClose, iv, T, em, legs: b.legs, fill: s.fill,

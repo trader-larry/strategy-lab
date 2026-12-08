@@ -79,6 +79,8 @@ function renderHead() {
       <div><b class="up">${it.maxGain == null ? 'Uncapped' : '$' + Math.round(it.maxGain).toLocaleString()}</b><span>Max gain</span></div>
       <div><b>${it.pop == null ? '—' : Math.round(it.pop * 100) + '%'}</b><span>PoP</span></div>
       <div><b>${it.iv ? (it.iv * 100).toFixed(1) + '%' : '—'}</b><span>IV</span></div>
+      ${it.protection != null ? `<div><b>${(it.ifCalled * 100).toFixed(1)}%</b><span>If called (${(it.annual * 100).toFixed(1)}%/yr)</span></div>
+        <div><b>${(it.protection * 100).toFixed(1)}%</b><span>Protection</span></div><div><b>${it.extrinsic.toFixed(2)}</b><span>Extrinsic</span></div>` : ''}
       ${tr ? `<div><b class="${pnl >= 0 ? 'up' : 'down'}">${pnl == null ? '—' : money(pnl)}</b><span>${tr.status === 'closed' ? 'Result' : 'P&L now'}</span></div>`
         : '<div><button class="primary small" id="chart-track">Track idea</button><span>&nbsp;</span></div>'}
     </div>`;
@@ -110,7 +112,7 @@ function draw() {
   // price range
   const vals = [S + emEnd * 1.15, S - emEnd * 1.15, ...(it.breakevens || [])];
   for (const b of bars) vals.push(b.h ?? b.c, b.l ?? b.c);
-  for (const l of it.legs) if (Math.abs(l.strike - S) < Math.max(emEnd * 2.5, S * 0.15)) vals.push(l.strike);
+  for (const l of it.legs) if (l.type !== 'S' && Math.abs(l.strike - S) < Math.max(emEnd * 2.5, S * 0.15)) vals.push(l.strike);
   if (cur.handleS != null) vals.push(cur.handleS);
   let lo = Math.min(...vals), hi = Math.max(...vals);
   const pad = (hi - lo) * 0.06 || S * 0.05; lo -= pad; hi += pad;
@@ -133,7 +135,7 @@ function draw() {
   // strikes
   // labels just right of "today", skipping ones that would overlap the previous label
   let lastLabelY = -99;
-  for (const l of [...it.legs].sort((a, b) => b.strike - a.strike)) {
+  for (const l of [...it.legs].filter((x) => x.type !== 'S').sort((a, b) => b.strike - a.strike)) {
     if (l.strike < lo || l.strike > hi) continue;
     el('line', { x1: xNow, x2: xEnd, y1: y(l.strike), y2: y(l.strike), stroke: C.muted, 'stroke-dasharray': '2 4', 'stroke-width': 1 }, svg);
     if (y(l.strike) - lastLabelY < 12) continue;

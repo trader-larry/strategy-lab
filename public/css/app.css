@@ -131,3 +131,4 @@ tr.clickable:hover td { background: var(--neut-bg); }
 #chart-tip.win b:last-of-type { color: var(--up); } #chart-tip.lose b:last-of-type { color: var(--down); }
 #chart-foot { margin-top: 6px; }
 .q-ext { font-size: 15px; color: var(--muted); margin: 2px 0 4px; } .q-ext b { color: var(--text); font-weight: 600; }
+.idea .foot .bw { flex-basis: 100%; order: 3; }

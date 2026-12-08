@@ -58,21 +58,22 @@ export function ivForExpiry(m, date, now = Date.now()) {
 export function expectedMove(S, iv, T) { return S * iv * Math.sqrt(T); }
 
 // ---------- payoff ----------
-// legs: [{ type: 'C'|'P', strike, qty (+ long, - short), price (per share) }]
+// legs: [{ type: 'C'|'P'|'S', strike, qty (+ long, - short), price (per share) }]
+// type 'S' is 100 shares of the stock per qty (no strike), so one buy-write is +1 S and -1 C.
 // net = sum(qty * price): > 0 is a debit you pay, < 0 a credit you receive. Values per share; x multiplier for $.
 export function payoffAt(legs, net, S) {
   let v = -net;
-  for (const l of legs) v += l.qty * Math.max(0, l.type === 'C' ? S - l.strike : l.strike - S);
+  for (const l of legs) v += l.qty * (l.type === 'S' ? S : Math.max(0, l.type === 'C' ? S - l.strike : l.strike - S));
   return v;
 }
 
 // Max gain, max loss, breakevens and PoP of a position held to expiration.
 // PoP: chance the underlying finishes where the payoff is above zero, lognormal with the expiration's IV.
 export function analyze(legs, net, S, iv, T) {
-  const ks = [...new Set(legs.map((l) => l.strike))].sort((a, b) => a - b);
+  const ks = [...new Set(legs.filter((l) => l.type !== 'S').map((l) => l.strike))].sort((a, b) => a - b);
   const pts = [0, ...ks];
   const vals = pts.map((x) => payoffAt(legs, net, x));
-  const callQty = legs.filter((l) => l.type === 'C').reduce((a, l) => a + l.qty, 0);
+  const callQty = legs.filter((l) => l.type === 'C' || l.type === 'S').reduce((a, l) => a + l.qty, 0);
   const slopeUp = callQty; // payoff slope above the highest strike
   const hi = ks[ks.length - 1] || S;
   let maxGain = Math.max(...vals, payoffAt(legs, net, hi));

@@ -1,6 +1,6 @@
 // Strategy Lab UI: Quick Ideas, Scanner, Strategies, Idea Tracker, Settings.
 import * as data from './data.js';
-import { TEMPLATES, QUICK, newStrategy, defaultStrategies, legsText } from './strategies.js';
+import { TEMPLATES, QUICK, newStrategy, defaultStrategies, defaultBuyWrite, legsText } from './strategies.js';
 import { expiryTime } from './math.js';
 import { openChart, setTrackHandler } from './chart.js';
 
@@ -48,7 +48,7 @@ function trackIdea(it, auto = false) {
     strategyId: it.strategyId, strategyName: it.strategyName, template: it.template, symbol: it.symbol, expiry: it.expiry, dteAtEntry: it.dte,
     multiplier: it.multiplier || 100,
     legs: it.legs.map((l) => ({ type: l.type, strike: l.strike, qty: l.qty, streamer: l.streamer, symbol: l.symbol, price: l.price, bid: l.bid, ask: l.ask })),
-    entry: { S: it.S, net: it.net, credit: it.credit, debit: it.debit, iv: it.iv, em: it.em, ivRank: it.ivRank, pop: it.pop, maxGain: it.maxGain, maxLoss: it.maxLoss,
+    entry: { S: it.S, net: it.net, credit: it.credit, debit: it.debit, iv: it.iv, em: it.em, ivRank: it.ivRank, pop: it.pop, maxGain: it.maxGain, maxLoss: it.maxLoss, annual: it.annual, protection: it.protection, extrinsic: it.extrinsic,
       breakevens: it.breakevens, rr: it.rr, priceSource: it.priceSource },
     earnings: it.earnings, status: 'open', marks: [], result: null, notes: '',
   });
@@ -94,6 +94,7 @@ function ideaCard(it, { title } = {}) {
     <div class="foot">
       <span class="legs">${esc(legsText(it.legs))} · ${day(it.expiry)}</span>
       <span class="muted">${price} · breakeven ${be}</span>
+      ${it.protection != null ? `<span class="muted bw">If called ${pct(it.ifCalled, 1)} (${pct(it.annual, 1)}/yr) · protection ${pct(it.protection, 1)} · extrinsic ${px(it.extrinsic)}</span>` : ''}
       <button class="small track">Track idea</button>
     </div>`;
   el.onclick = (e) => { if (!e.target.closest('button')) openChart(it); };
@@ -248,14 +249,14 @@ function renderScan() {
     if (!rows.length) { const p = document.createElement('p'); p.className = 'muted small'; p.textContent = 'No ideas met the filters.'; box.append(p); continue; }
     const tbl = document.createElement('table');
     tbl.innerHTML = `<thead><tr><th>Symbol</th><th class="num">Price</th><th>Expiry</th><th>Legs</th><th class="num">Cr / Db</th><th class="num">Max loss</th><th class="num">Max gain</th>
-      <th class="num">PoP</th><th class="num">R/R</th><th class="num">Breakeven</th><th class="num">IV</th><th class="num">IVR</th><th>Earnings</th><th>Data</th><th></th></tr></thead><tbody></tbody>`;
+      <th class="num">PoP</th><th class="num">R/R</th><th class="num" title="Return on the money at risk, per year">Ret/yr</th><th class="num">Breakeven</th><th class="num">IV</th><th class="num">IVR</th><th>Earnings</th><th>Data</th><th></th></tr></thead><tbody></tbody>`;
     const tb = tbl.querySelector('tbody');
     for (const it of rows) {
       const tr = document.createElement('tr'); if (it.fails.length) tr.className = 'fail';
       const earnIn = it.earnings?.date && it.earnings.date <= it.expiry;
       tr.innerHTML = `<td><b>${esc(it.symbol)}</b></td><td class="num">${px(it.S)}</td><td>${day(it.expiry)} <span class="muted">${it.dte}d</span></td><td>${esc(legsText(it.legs))}</td>
         <td class="num">${it.net < 0 ? px(-it.net) + ' cr' : px(it.net) + ' db'}</td><td class="num down">${it.maxLoss == null ? 'Uncapped' : money(it.maxLoss)}</td>
-        <td class="num up">${it.maxGain == null ? 'Uncapped' : money(it.maxGain)}</td><td class="num"><b>${pct(it.pop)}</b></td><td class="num">${it.rr == null ? '—' : it.rr.toFixed(2)}</td>
+        <td class="num up">${it.maxGain == null ? 'Uncapped' : money(it.maxGain)}</td><td class="num"><b>${pct(it.pop)}</b></td><td class="num">${it.rr == null ? '—' : it.rr.toFixed(2)}</td><td class="num" title="${it.protection != null ? `Protection ${pct(it.protection, 1)} · extrinsic ${px(it.extrinsic)}` : ''}">${pct(it.annual, 1)}</td>
         <td class="num">${it.breakevens.map((b) => b.toFixed(2)).join(' / ')}</td><td class="num">${pct(it.iv)}</td><td class="num">${pct(it.ivRank)}</td>
         <td>${it.earnings?.date ? (earnIn ? '<b>' : '') + day(it.earnings.date) + (earnIn ? '</b>' : '') : ''}</td><td><span class="tag ${it.priceSource}" title="${esc(SRC_TEXT[it.priceSource])}">${it.priceSource}</span></td>
         <td>${it.fails.length ? `<span class="why">${esc(it.fails.join('; '))}</span>` : '<button class="small track">Track</button>'}</td>`;
@@ -275,7 +276,7 @@ function renderScan() {
 }
 
 // ---------- Strategies ----------
-const PCT_FIELDS = new Set(['ivRankMin', 'ivRankMax', 'minPop']);
+const PCT_FIELDS = new Set(['ivRankMin', 'ivRankMax', 'minPop', 'minAnnual', 'minProtection']);
 function field(s, key, label, type = 'number', extra = '') {
   let v = s[key];
   if (PCT_FIELDS.has(key) && v != null) v = +(v * 100).toFixed(2);
@@ -296,13 +297,16 @@ function renderStrategies() {
       <label class="two ${s.watchlist === 'custom' ? '' : 'hidden'}">Custom symbols<input type="text" data-k="symbols" value="${esc(s.symbols)}" placeholder="e.g. SPY QQQ IWM"></label>
       <fieldset><legend>Expiration and strikes</legend>
         ${field(s, 'dteMin', 'Min DTE')}${field(s, 'dteMax', 'Max DTE')}${field(s, 'dteTarget', 'Target DTE')}
-        ${field(s, 'emMult', 'Short strike × EM', 'number', 'step="0.05" min="0.1"')}${field(s, 'wing', 'Wing (strikes)', 'number', 'step="1" min="1"')}
+        <label>Short strike by<select data-k="strikeMode"><option value="em" ${s.strikeMode !== 'pct' ? 'selected' : ''}>Expected move</option><option value="pct" ${s.strikeMode === 'pct' ? 'selected' : ''}>% from price</option></select></label>
+        ${s.strikeMode === 'pct' ? field(s, 'strikePct', '% from price', 'number', 'step="0.5" min="0"') : field(s, 'emMult', 'Short strike × EM', 'number', 'step="0.05" min="0.1"')}
+        ${field(s, 'wing', 'Wing (strikes)', 'number', 'step="1" min="1"')}
         <label>Earnings<select data-k="earnings">${[['any', 'Any'], ['avoid', 'Avoid before expiry'], ['only', 'Only with earnings']].map(([v, t]) => `<option value="${v}" ${s.earnings === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
       </fieldset>
       <fieldset><legend>Filters (blank = no filter)</legend>
         ${field(s, 'ivRankMin', 'IV rank min %')}${field(s, 'ivRankMax', 'IV rank max %')}${field(s, 'minPop', 'Min PoP %')}
         ${field(s, 'minCredit', 'Min credit $', 'number', 'step="0.05"')}${field(s, 'maxDebit', 'Max debit $', 'number', 'step="0.05"')}${field(s, 'maxLoss', 'Max loss $')}
-        ${field(s, 'minRR', 'Min reward/risk', 'number', 'step="0.05"')}
+        ${field(s, 'minRR', 'Min reward/risk', 'number', 'step="0.05"')}${field(s, 'minAnnual', 'Min return/yr %', 'number', 'step="0.5"')}
+        ${s.template === 'buy_write' ? field(s, 'minProtection', 'Min protection %', 'number', 'step="0.5"') + field(s, 'minExtrinsic', 'Min extrinsic $', 'number', 'step="0.05"') : ''}
       </fieldset>
       <label class="check full"><input type="checkbox" data-k="autoTrack" ${s.autoTrack ? 'checked' : ''}> Track every idea that passes, automatically, when a scan runs</label>
       <label class="full">Notes<input type="text" data-k="notes" value="${esc(s.notes)}"></label>`;
@@ -311,7 +315,7 @@ function renderStrategies() {
       let v = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
       if (e.target.type === 'number') { v = v === '' ? null : Number(v); if (PCT_FIELDS.has(k) && v != null) v /= 100; }
       s[k] = v; save('strategies');
-      if (k === 'watchlist') renderStrategies();
+      if (k === 'watchlist' || k === 'strikeMode' || k === 'template') renderStrategies();
       if (k === 'name' || k === 'enabled') renderScanControls();
     };
     card.querySelector('.del').onclick = () => { if (!confirmInline(card)) return; state.strategies = state.strategies.filter((x) => x !== s); save('strategies'); renderStrategies(); renderScanControls(); };
@@ -445,6 +449,11 @@ $('#theme').onclick = () => setTheme(document.documentElement.dataset.theme === 
     delete settings.watchlist;
     state.settings = { ...state.settings, ...settings };
     if (!state.settings.watchlists?.length) state.settings.watchlists = [{ id: 'w1', name: 'Main', symbols: DEFAULT_SYMBOLS }];
+  }
+  // added in a later version: give existing users the DITM Buy-Write strategy once
+  if (!state.settings.addedBuyWrite) {
+    if (!state.strategies.some((x) => x.template === 'buy_write')) state.strategies.push(defaultBuyWrite());
+    state.settings.addedBuyWrite = true; save('strategies'); save('settings');
   }
   // older strategies: custom symbols in `symbols`, no `watchlist`
   for (const x of state.strategies) if (x.watchlist === undefined) x.watchlist = (x.symbols || '').trim() ? 'custom' : lists()[0].id;
