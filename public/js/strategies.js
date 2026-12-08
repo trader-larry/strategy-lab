@@ -102,7 +102,7 @@ export function evaluate(s, ctx) {
     maxGain: a.maxGain === Infinity ? null : a.maxGain * m, maxLoss: a.maxLoss === -Infinity ? null : -a.maxLoss * m,
     breakevens: a.breakevens, pop: a.pop,
   };
-  idea.rr = idea.maxGain != null && idea.maxLoss > 0 ? idea.maxGain / idea.maxLoss : null;
+  idea.rr = idea.maxGain != null && idea.maxLoss >= 1 ? idea.maxGain / idea.maxLoss : null;
   // return on the money at risk, per year (for a buy-write: the return if called away, annualized)
   idea.annual = idea.rr != null && ctx.dte > 0 ? idea.rr * 365 / ctx.dte : null;
   const call = legs.find((l) => l.type === 'C' && l.qty < 0);

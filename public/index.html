@@ -54,10 +54,12 @@
 
   <!-- Scanner -->
   <section id="tab-scan" class="tab hidden">
-    <div class="split">
+    <div class="split" id="scan-split">
+      <div class="side-rail"><button id="scan-expand" class="small ghost" title="Show the scan panel">»</button>
+        <button id="scan-run2" class="small primary" title="Run scan">▶</button></div>
       <div class="side">
         <div class="card">
-          <h3>Scan</h3>
+          <h3 class="side-h">Scan <button id="scan-collapse" class="small ghost" title="Hide this panel so the table can use the full width">«</button></h3>
           <label>Strategy<select id="scan-strategy"></select></label>
           <label>Symbols<select id="scan-symbols"></select></label>
           <input id="scan-one" class="hidden" placeholder="Symbol, e.g. AAPL" spellcheck="false" style="width:100%">
@@ -74,6 +76,7 @@
         </div>
       </div>
       <div class="grow">
+        <div id="scan-msg2" class="muted small"></div>
         <div id="scan-results"><p class="muted">Run a scan to see trade ideas from your enabled strategies.</p></div>
       </div>
     </div>

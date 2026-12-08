@@ -74,6 +74,7 @@ function showTab(name) {
   if (name === 'strategies') renderStrategies();
   if (name === 'tracker') renderTracker();
   localStorage.setItem('sl-tab', name);
+  document.querySelector('main').classList.toggle('wide-scan', name === 'scan' && !!localStorage.getItem('sl-scan-collapsed'));
 }
 $('#tabs').onclick = (e) => { const b = e.target.closest('button'); if (b) showTab(b.dataset.tab); };
 
@@ -473,6 +474,19 @@ $('#cfg-clear').onclick = async () => { await postConfig({ clear: true }); $('#c
 function setTheme(t) { document.documentElement.dataset.theme = t; localStorage.setItem('sl-theme', t); }
 setTheme(localStorage.getItem('sl-theme') || 'light');
 $('#theme').onclick = () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+
+// collapsible scan panel (remembered)
+function setScanCollapsed(on) {
+  $('#scan-split').classList.toggle('collapsed', on);
+  document.querySelector('main').classList.toggle('wide-scan', on && !$('#tab-scan').classList.contains('hidden'));
+  localStorage.setItem('sl-scan-collapsed', on ? '1' : '');
+}
+$('#scan-collapse').onclick = () => setScanCollapsed(true);
+$('#scan-expand').onclick = () => setScanCollapsed(false);
+$('#scan-run2').onclick = () => $('#scan-run').click();
+// the scan status lives in the panel: echo it above the table while the panel is hidden
+new MutationObserver(() => { $('#scan-msg2').textContent = $('#scan-msg').textContent; }).observe($('#scan-msg'), { childList: true, characterData: true, subtree: true });
+setScanCollapsed(!!localStorage.getItem('sl-scan-collapsed'));
 
 // ---------- start ----------
 (async function start() {

@@ -135,3 +135,12 @@ tr.clickable:hover td { background: var(--neut-bg); }
 
 .earn-in{color:#f59e0b}
 .tag.deep{background:rgba(34,197,94,.15);color:#22c55e}
+
+/* collapsible scanner panel */
+.side-h { display: flex; justify-content: space-between; align-items: center; }
+.side-rail { display: none; flex: none; flex-direction: column; gap: 8px; position: sticky; top: 70px; }
+.split.collapsed .side { display: none; }
+.split.collapsed .side-rail { display: flex; }
+main.wide-scan { max-width: none; }
+#scan-msg2 { display: none; margin-bottom: 8px; }
+.split.collapsed #scan-msg2:not(:empty) { display: block; }
