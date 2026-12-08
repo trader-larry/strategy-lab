@@ -144,3 +144,7 @@ tr.clickable:hover td { background: var(--neut-bg); }
 main.wide-scan { max-width: none; }
 #scan-msg2 { display: none; margin-bottom: 8px; }
 .split.collapsed #scan-msg2:not(:empty) { display: block; }
+th.sortable { cursor: pointer; user-select: none; white-space: nowrap; }
+th.sortable:hover { color: var(--text, inherit); text-decoration: underline dotted; }
+th[data-sort="asc"]::after { content: ' ▲'; font-size: 9px; }
+th[data-sort="desc"]::after { content: ' ▼'; font-size: 9px; }

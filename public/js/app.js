@@ -254,7 +254,7 @@ function renderScan() {
       <th class="num">PoP</th><th class="num">R/R</th><th class="num" title="Return on the money at risk, per year">Ret/yr</th><th class="num">Breakeven</th><th class="num">IV</th><th class="num">IVR</th><th>Earnings</th><th>Data</th><th></th></tr></thead><tbody></tbody>`;
     const tb = tbl.querySelector('tbody');
     for (const it of rows) {
-      const tr = document.createElement('tr'); if (it.fails.length) tr.className = 'fail';
+      const tr = document.createElement('tr'); tr._it = it; if (it.fails.length) tr.className = 'fail';
       const earnIn = it.earnings?.date && it.earnings.date <= it.expiry;
       tr.innerHTML = `<td><b>${esc(it.symbol)}</b></td><td class="num">${px(it.S)}</td><td>${day(it.expiry)} <span class="muted">${it.dte}d</span></td><td>${esc(legsText(it.legs))}</td>
         <td class="num">${it.net < 0 ? px(-it.net) + ' cr' : px(it.net) + ' db'}</td><td class="num down">${it.maxLoss == null ? 'Uncapped' : money(it.maxLoss)}</td>
@@ -268,6 +268,8 @@ function renderScan() {
       if (b) b.onclick = () => { b.textContent = trackIdea(it) ? 'Tracked ✓' : 'Already'; b.disabled = true; };
       tb.append(tr);
     }
+    makeSortable(tbl, s.id, [(i) => i.symbol, (i) => i.S, (i) => i.expiry, (i) => legsText(i.legs), (i) => i.net, (i) => i.maxLoss ?? Infinity, (i) => i.maxGain ?? Infinity,
+      (i) => i.pop, (i) => i.rr, (i) => i.annual, (i) => i.breakevens[0], (i) => i.iv, (i) => i.ivRank, (i) => i.earnings?.date, (i) => i.priceSource]);
     const wrap = document.createElement('div'); wrap.className = 'tbl-wrap'; wrap.append(tbl); box.append(wrap);
   }
   if (lastScan.skipped.length) {
@@ -292,7 +294,7 @@ function renderBuyWrite(box, s, rows) {
     const call = it.legs.find((l) => l.type === 'C') || {};
     const itm = it.itmPct ?? (it.S - call.strike) / it.S;
     const earnIn = it.earnings?.date && it.earnings.date <= it.expiry;
-    const tr = document.createElement('tr'); if (it.fails.length) tr.className = 'fail';
+    const tr = document.createElement('tr'); tr._it = it; if (it.fails.length) tr.className = 'fail';
     tr.innerHTML = `<td><b>${esc(it.symbol)}</b></td><td class="num">${px(it.S)}</td><td class="num">${n(call.strike, 2)}</td><td>${day(it.expiry)}</td><td class="num">${it.dte}</td>
       <td class="num">${pct(itm, 1)}</td><td class="num">${px(call.price)}</td><td class="num">${call.bid == null ? '—' : px(call.bid)}</td><td class="num">${call.ask == null ? '—' : px(call.ask)}</td>
       <td class="num">${it.spreadPct == null ? '—' : pct(it.spreadPct, 1)}</td><td class="num">${pct(it.ifCalled, 2)}</td><td class="num"><b>${pct(it.annual, 1)}</b></td>
@@ -307,7 +309,45 @@ function renderBuyWrite(box, s, rows) {
     if (b) b.onclick = () => { b.textContent = trackIdea(it) ? 'Tracked ✓' : 'Already'; b.disabled = true; };
     tb.append(tr);
   }
+  const C = (i) => i.legs.find((l) => l.type === 'C') || {};
+  makeSortable(tbl, s.id, [(i) => i.symbol, (i) => i.S, (i) => C(i).strike, (i) => i.expiry, (i) => i.dte, (i) => i.itmPct, (i) => C(i).price, (i) => C(i).bid, (i) => C(i).ask,
+    (i) => i.spreadPct, (i) => i.ifCalled, (i) => i.annual, (i) => i.protection, (i) => i.breakevens[0], (i) => i.delta, (i) => i.oi, (i) => i.volume, (i) => i.earnings?.date,
+    (i) => i.itmPct, (i) => i.priceSource]);
   const wrap = document.createElement('div'); wrap.className = 'tbl-wrap'; wrap.append(tbl); box.append(wrap);
+}
+
+// Click a header to sort by it (again = reverse). Ideas that missed the filters stay at the bottom; blanks sort last.
+// The choice is remembered per strategy.
+const SORTS = JSON.parse(localStorage.getItem('sl-scan-sort') || '{}');
+function makeSortable(tbl, key, getters) {
+  const ths = [...tbl.querySelectorAll('thead th')];
+  const apply = () => {
+    const st = SORTS[key]; if (!st || !getters[st.col]) return;
+    const g = getters[st.col], tb = tbl.querySelector('tbody');
+    const rows = [...tb.children].sort((a, b) => {
+      const fa = a._it.fails.length > 0, fb = b._it.fails.length > 0;
+      if (fa !== fb) return fa ? 1 : -1;
+      const va = g(a._it), vb = g(b._it), na = va == null || va === '' || Number.isNaN(va), nb = vb == null || vb === '' || Number.isNaN(vb);
+      if (na || nb) return na === nb ? 0 : na ? 1 : -1;
+      const c = typeof va === 'string' || typeof vb === 'string' ? String(va).localeCompare(String(vb)) : va - vb;
+      return st.dir * c;
+    });
+    tb.append(...rows);
+    ths.forEach((th, i) => th.dataset.sort = i === st.col ? (st.dir > 0 ? 'asc' : 'desc') : '');
+  };
+  ths.forEach((th, i) => {
+    if (!getters[i]) return;
+    th.classList.add('sortable'); th.title = (th.title ? th.title + ' · ' : '') + 'Click to sort';
+    th.onclick = () => {
+      const cur = SORTS[key];
+      // first click: text columns A→Z, number columns high→low
+      const v = [...tbl.querySelectorAll('tbody tr')].map((r) => getters[i](r._it)).find((x) => x != null);
+      const first = typeof v === 'string' ? 1 : -1;
+      SORTS[key] = cur && cur.col === i ? { col: i, dir: -cur.dir } : { col: i, dir: first };
+      localStorage.setItem('sl-scan-sort', JSON.stringify(SORTS)); apply();
+    };
+  });
+  apply();
 }
 
 // ---------- Strategies ----------
