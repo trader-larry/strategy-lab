@@ -82,10 +82,11 @@ export class DxLink {
       this.subscribe([...want.keys()], true, want);
     });
   }
-  // Daily candles for the last `days` days: [{ t (unix s), c, h, l }] oldest first
-  async candles(streamer, days = 200, timeoutMs = 8000) {
+  // Daily candles for the last `days` days: [{ t (unix s), c, h, l }] oldest first.
+  // rth: regular trading hours only (9:30-4:00 for US stocks), so the close is the official session close.
+  async candles(streamer, days = 200, timeoutMs = 8000, rth = false) {
     await this.connect();
-    const sym = `${streamer}{=1d}`, base = streamer + '{';
+    const sym = `${streamer}{=1d${rth ? ',tho=true' : ''}}`, base = streamer + '{';
     const bars = new Map();
     return new Promise((resolve) => {
       let quiet = null;

@@ -123,10 +123,17 @@ function renderQuick() {
   const r = quick.res; if (!r) return;
   $('#q-body').classList.remove('hidden');
   $('#q-sym').textContent = r.symbol;
-  $('#q-last').textContent = r.S.toFixed(2);
-  const ch = r.prevClose > 0 ? r.S - r.prevClose : null;
-  $('#q-chg').className = ch >= 0 ? 'up' : 'down';
-  $('#q-chg').textContent = ch == null ? '' : `${ch >= 0 ? '+' : ''}${ch.toFixed(2)} (${(ch / r.prevClose * 100).toFixed(2)}%)`;
+  // Big number = the latest regular-session close (live during the session), change vs the session before.
+  // Outside the session, the extended-hours price and its change from that close go on the line below.
+  const se = r.session;
+  const price = se ? se.close : r.S, ref = se ? se.prevClose : r.prevClose;
+  const chg = (v, base) => { const c = v - base; return { c, cls: c >= 0 ? 'up' : 'down', txt: `${c >= 0 ? '+' : ''}${c.toFixed(2)} (${(c / base * 100).toFixed(2)}%)` }; };
+  $('#q-last').textContent = price.toFixed(2);
+  const ch = ref > 0 ? chg(price, ref) : null;
+  $('#q-chg').className = ch?.cls || '';
+  $('#q-chg').textContent = ch ? ch.txt + (se && !se.today ? ` ${day(se.date)}` : se ? ' Today' : '') : '';
+  const ext = se?.ext ? chg(se.ext, se.close) : null;
+  $('#q-ext').innerHTML = ext ? `${se.extLabel}: <b>${se.ext.toFixed(2)}</b> <span class="${ext.cls}">${ext.txt}</span>` : '';
   $('#q-src').textContent = `IV ${pct(r.iv, 1)} for ${day(r.expiry)}` + (r.ivRank != null ? ` · IV rank ${pct(r.ivRank)}` : '') +
     (r.chainSource === 'model' ? ' · model strikes and prices (no tastytrade login)' : '');
   const lo = r.S - r.em, hi = r.S + r.em;

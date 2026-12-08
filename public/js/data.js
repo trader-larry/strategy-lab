@@ -82,6 +82,33 @@ export async function priceLegs(items) {
   return items;
 }
 
+// The day's change the way a quote screen shows it, from regular-session daily candles (tastytrade):
+// close = the latest session's close (live during the session), prevClose = the session before it.
+// After the close and before the open, `ext` is the latest extended-hours price. This is needed because
+// tastytrade's Summary rolls over to the next trading day in the evening, after which its
+// "previous close" is today's close.
+// Returns { close, prevClose, date, today, ext, extLabel } or null
+const nyClock = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+export async function sessionChange(symbol, last) {
+  if (!live()) return null;
+  let bars;
+  try { bars = await dx.candles(symbol, 12, 6000, true); } catch { return null; }
+  if (bars.length < 2) return null;
+  const b1 = bars[bars.length - 1], b0 = bars[bars.length - 2];
+  const date = nyDate.format(new Date(b1.t * 1000 + 6 * 3600e3));
+  const today = nyDate.format(new Date());
+  const [wd, hm] = nyClock.format(new Date()).split(' ');
+  const [h, m] = hm.split(':').map(Number), mins = h * 60 + m;
+  const weekday = !['Sat', 'Sun'].includes(wd.replace(',', ''));
+  const open = weekday && mins >= 570 && mins < 960;
+  const out = { close: b1.c, prevClose: b0.c, date, today: date === today };
+  if (!open && last > 0 && Math.abs(last - b1.c) >= 0.005) {
+    out.ext = last;
+    out.extLabel = weekday && mins < 570 && date !== today ? 'Pre-market' : 'After hours';
+  }
+  return out;
+}
+
 // Daily price history for the chart: tastytrade candles when logged in, else Yahoo via the server.
 // Returns { bars: [{ t, c, h, l }], source, error }
 export async function priceHistory(symbol, days = 200) {
@@ -177,7 +204,8 @@ export async function quickIdeas(symbol, date, templates, opts = {}) {
   }
   await priceLegs(items);
   const ideas = items.map((it) => ({ ...it, ...evaluate(it.s, it), strategyId: it.s.id, strategyName: it.s.name, template: it.s.template }));
-  return { symbol, S, prevClose: prices.get(symbol)?.prevClose, iv, em, expiry: exp.date, dte: exp.dte, expirations: exps.map((e) => ({ date: e.date, dte: e.dte })),
+  const session = await sessionChange(symbol, S);
+  return { symbol, S, prevClose: prices.get(symbol)?.prevClose, session, iv, em, expiry: exp.date, dte: exp.dte, expirations: exps.map((e) => ({ date: e.date, dte: e.dte })),
     ivRank: m?.ivRank ?? null, earnings: m?.earnings || null, chainSource: ch.source, ideas };
 }
 
