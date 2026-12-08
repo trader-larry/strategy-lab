@@ -3,6 +3,7 @@ import * as data from './data.js';
 import { TEMPLATES, QUICK, newStrategy, defaultStrategies, defaultBuyWrite, BUY_WRITE_RULES, legsText } from './strategies.js';
 import { expiryTime } from './math.js';
 import { openChart, setTrackHandler } from './chart.js';
+import { initCalc } from './calc.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -12,7 +13,7 @@ const pct = (v, d = 0) => (v == null || !isFinite(v) ? '—' : (v * 100).toFixed
 const px = (v) => (v == null || !isFinite(v) ? '—' : v.toFixed(2));
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const day = (d) => { const [y, m, dd] = d.split('-').map(Number); return `${MON[m - 1]} ${dd}` + (y !== new Date().getFullYear() ? ` '${String(y).slice(2)}` : ''); };
-const SRC_TEXT = { live: 'live bid/ask', theo: 'some legs theoretical', partial: 'some legs modeled', model: 'model price' };
+const SRC_TEXT = { live: 'live bid/ask', theo: 'some legs theoretical', partial: 'some legs modeled', model: 'model price', manual: 'prices typed into the calculator' };
 
 function toast(msg, ms = 2500) { const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.add('hidden'), ms); }
 
@@ -57,6 +58,7 @@ function trackIdea(it, auto = false) {
 }
 
 setTrackHandler((it) => trackIdea(it));
+initCalc({ trackIdea: (it) => trackIdea(it) });
 
 // ---------- status ----------
 async function refreshStatus() {

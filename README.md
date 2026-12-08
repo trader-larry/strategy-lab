@@ -10,6 +10,9 @@ it reads market data only.
   downside protection and the call's extrinsic value, with filters for each. The scan uses the Options Dashboard
   buy-write scanner's rules: every call 10-30% in the money in every expiration 20-60 DTE, priced at mid,
   open interest >= 50, volume >= 5, return/yr >= 12%, best return/yr first (all editable on the Strategies tab).
+- **Calculator**: the Buy-Write calculator from the Options Dashboard (same formulas): load a ticker, pick an expiration
+  and strike (or type the numbers from your order ticket) to see return if called, annualized, downside protection, the
+  target net debit, a put comparison and, with an entry date, what closing early earns. "Track idea" adds it to the Idea Tracker.
 - **Strategies**: saved sets of criteria: the trade (call, call spread, bull put spread, put, put spread,
   bear call spread, iron condor, iron butterfly, long straddle, DITM buy-write), DTE range, short strike as a multiple of the
   expected move, wing width, IV rank range, minimum PoP, credit, reward/risk, max loss and earnings rules.

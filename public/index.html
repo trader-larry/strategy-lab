@@ -15,6 +15,7 @@
     <button data-tab="scan">Scanner</button>
     <button data-tab="strategies">Strategies</button>
     <button data-tab="tracker">Idea Tracker</button>
+    <button data-tab="calc">Calculator</button>
     <button data-tab="settings">Settings</button>
   </nav>
   <div id="status" class="pill">…</div>
@@ -93,6 +94,140 @@
   </section>
 
   <!-- Tracker -->
+  <!-- Calculator -->
+  <section id="tab-calc" class="tab hidden">
+    <div class="calc-tabs"><button class="on" data-calc="bw">Buy-Write</button></div>
+    <div class="calc-grid" id="calc-bw">
+      <div>
+        <div class="card">
+          <h4>Load from market <span id="bw-status" class="muted small"></span></h4>
+          <div class="crow">
+            <label>Ticker<input type="text" id="bw-ticker" placeholder="AAPL" style="width:90px;text-transform:uppercase" spellcheck="false"></label>
+            <label>&nbsp;<button id="bw-load" class="primary">Load</button></label>
+            <label>Expiration<select id="bw-exp" style="width:150px" disabled><option value="">—</option></select></label>
+            <label>Strike<select id="bw-strike-sel" style="width:110px" disabled><option value="">—</option></select></label>
+          </div>
+          <div class="chips" id="bw-quote-chips"></div>
+          <div class="hint">Optional. Loading fills the fields below with quotes; then type over any number to match your order ticket.</div>
+        </div>
+        <div class="card">
+          <h4>Trade</h4>
+          <div class="crow">
+            <label>Stock price<input type="number" id="bw-stock" step="0.01" min="0"></label>
+            <label>Call strike<input type="number" id="bw-strike" step="0.5" min="0"></label>
+          </div>
+          <div class="crow">
+            <label id="f-prem">Call premium<input type="number" id="bw-prem" step="0.01" min="0"></label>
+            <label id="f-debit">Net debit<input type="number" id="bw-debit" step="0.01" min="0"></label>
+          </div>
+          <div class="crow">
+            <label title="Mid price of the put at the same strike and expiration, to compare against selling a cash-secured put">Put premium <span class="linked">same strike/exp</span><input type="number" id="bw-put" step="0.01" min="0" placeholder="optional"></label>
+          </div>
+          <div class="hint">Per share. Premium and net debit are linked (net debit = stock − premium). Whichever you typed last is <b>held</b> when the stock price changes, so you can enter the order ticket's net debit directly.</div>
+          <div class="crow">
+            <label title="Date you opened the trade. Leave blank for a new trade (counts from today).">Entry date <span class="linked">blank = today</span><input type="date" id="bw-entry"></label>
+            <label>&nbsp;<button id="bw-entry-clear" class="small ghost hidden">Clear</button></label>
+          </div>
+          <div class="crow">
+            <label>Expiration<input type="date" id="bw-expdate"></label>
+            <label><span id="bw-dte-l">DTE</span><input type="number" id="bw-dte" step="1" min="1"></label>
+          </div>
+          <div class="crow hidden" id="bw-close-row">
+            <label title="What you'd get per share to close today: stock bid minus call ask (or the net credit on the closing order ticket)">Close value / sh <span class="linked">stock bid − call ask</span><input type="number" id="bw-close" step="0.01" min="0" placeholder="optional"></label>
+          </div>
+          <div class="hint hidden" id="bw-entry-hint">Annualizing over the <b>full holding period</b>, entry to expiration. Use your <b>fill prices</b> for stock and premium (Load fills today's quotes).</div>
+          <div class="crow">
+            <label>Contracts<input type="number" id="bw-qty" step="1" min="1" value="1"></label>
+            <label title="Total commissions and fees for the whole trade, in dollars. Leave 0 to match the scanner.">Fees $ total<input type="number" id="bw-fees" step="0.01" min="0" value="0"></label>
+            <label title="Your annualized return target">Target Ann%<input type="number" id="bw-target" step="0.5" min="0" value="12"></label>
+          </div>
+          <button id="bw-reset" class="small ghost">Reset</button>
+        </div>
+      </div>
+      <div>
+        <div class="card">
+          <h4>Results <button id="bw-track" class="small primary" disabled title="Add this buy-write to the Idea Tracker">Track idea</button></h4>
+          <div id="bw-empty" class="muted" style="padding:30px 0;text-align:center">Enter stock price, strike, premium (or net debit) and DTE.</div>
+          <div id="bw-res" class="hidden">
+            <div class="hero">
+              <div><div class="lbl">Annualized if called</div><div class="big" id="r-ann">—</div></div>
+              <div><div class="lbl">Return if called</div><div class="mid" id="r-ror">—</div></div>
+              <div><div class="lbl">Max profit</div><div class="mid" id="r-profit">—</div></div>
+              <span class="verdict" id="r-verdict"></span>
+              <span class="verdict hidden" id="r-vs-put"></span>
+            </div>
+            <div class="kv">
+              <div><span>Net debit / share</span><b id="r-debit">—</b></div>
+              <div><span>Cost basis / share</span><b id="r-cb">—</b></div>
+              <div><span>Breakeven</span><b id="r-be">—</b></div>
+              <div><span>Downside protection</span><b id="r-dsp">—</b></div>
+              <div><span>Capital required</span><b id="r-cap">—</b></div>
+              <div><span>Shares</span><b id="r-shares">—</b></div>
+              <div><span id="r-mny-l">% ITM</span><b id="r-mny">—</b></div>
+              <div><span id="r-dte-l">Days to expiration</span><b id="r-dte">—</b></div>
+              <div><span>Intrinsic / share</span><b id="r-intr">—</b></div>
+              <div><span>Time value / share</span><b id="r-extr">—</b></div>
+              <div id="r-left-row" class="hidden"><span>DTE to expiry (from today)</span><b id="r-left">—</b></div>
+              <div><span title="Max profit ÷ original DTE: what the trade earns per day if held to expiration and called">Original $/day</span><b id="r-perday">—</b></div>
+            </div>
+            <div id="close-blk" class="hidden">
+              <div class="sub-h">If you close today (day <span id="r-held-l">—</span> of <span id="r-orig-l">—</span>)</div>
+              <div class="kv">
+                <div><span>Days held so far</span><b id="r-held">—</b></div>
+                <div><span>Earned at original pace</span><b id="r-pace">—</b></div>
+                <div><span>P/L if closed now</span><b id="r-cl-pl">—</b></div>
+                <div><span>$/day so far</span><b id="r-cl-perday">—</b></div>
+                <div><span>Return so far</span><b id="r-cl-ror">—</b></div>
+                <div><span>Annualized if closed now</span><b id="r-cl-ann">—</b></div>
+                <div><span>% of max profit captured</span><b id="r-cl-cap">—</b></div>
+                <div><span title="Profit still left if you stay in to expiration and get called">Profit left</span><b id="r-cl-left">—</b></div>
+                <div><span title="Profit left ÷ close value, over the days remaining: what staying in earns on the money you could take out today">Annualized on what's left</span><b id="r-cl-left-ann">—</b></div>
+              </div>
+              <div class="hint" id="r-cl-note"></div>
+            </div>
+            <div class="sub-h">If the stock is unchanged at expiration</div>
+            <div class="kv">
+              <div><span>Static return</span><b id="r-static">—</b></div>
+              <div><span>Static annualized</span><b id="r-static-ann">—</b></div>
+            </div>
+            <div id="put-cmp" class="hidden">
+              <div class="sub-h">vs. selling the <span id="r-put-k">—</span> put instead</div>
+              <div class="kv">
+                <div><span>Put premium</span><b id="r-put">—</b></div>
+                <div><span>Put breakeven</span><b id="r-put-be">—</b></div>
+                <div><span>Put return</span><b id="r-put-ror">—</b></div>
+                <div><span>Put annualized</span><b id="r-put-ann">—</b></div>
+                <div><span>Buy-write edge, annualized</span><b id="r-edge-ann">—</b></div>
+                <div><span>Buy-write edge / share</span><b id="r-edge-sh">—</b></div>
+              </div>
+              <div class="hint" id="r-put-note"></div>
+            </div>
+            <div class="sub-h">To hit your target (<span id="r-tgt-l">12</span>% annualized)</div>
+            <div class="kv">
+              <div><span>Max net debit</span><b id="r-max-debit">—</b></div>
+              <div><span>Min premium (at this stock price)</span><b id="r-min-prem">—</b></div>
+            </div>
+            <div class="hint" id="r-tgt-note"></div>
+          </div>
+        </div>
+        <div class="card">
+          <h4>How it's calculated</h4>
+          <div class="formulas">
+            <b>Cost basis</b> = stock − premium (+ fees ÷ shares)<br>
+            <b>Return if called</b> = (strike − cost basis) ÷ cost basis<br>
+            <b>Annualized</b> = return × 365 ÷ DTE<br>
+            <b>Downside protection</b> = (stock − breakeven) ÷ stock<br>
+            <b>Put return</b> = put ÷ (strike − put)<br>
+            <b>Original $/day</b> = max profit ÷ original DTE<br>
+            <b>Close early</b>: annualized if closed = (close − cost basis) ÷ cost basis × 365 ÷ days held; annualized on what's left = (strike − close) ÷ close × 365 ÷ days remaining<br>
+            <b>DTE</b> = days to 4:00 pm on expiration, rounded; with an <b>Entry date</b>, days from entry to expiration (days held)<br>
+            Same formulas as the DITM Buy-Write scan, so with fees at 0 the numbers line up with the Scanner.
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <section id="tab-tracker" class="tab hidden">
     <div class="row">
       <button id="tr-mark" class="primary">Update marks</button>
