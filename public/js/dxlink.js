@@ -3,7 +3,7 @@
 const FIELDS = {
   Quote: ['eventType', 'eventSymbol', 'bidPrice', 'askPrice'],
   Trade: ['eventType', 'eventSymbol', 'price'],
-  Summary: ['eventType', 'eventSymbol', 'prevDayClosePrice', 'dayClosePrice'],
+  Summary: ['eventType', 'eventSymbol', 'prevDayClosePrice', 'dayClosePrice', 'dayId', 'prevDayId'],
   Greeks: ['eventType', 'eventSymbol', 'price', 'volatility', 'delta', 'theta'],
   Candle: ['eventType', 'eventSymbol', 'time', 'eventFlags', 'open', 'high', 'low', 'close'],
 };
@@ -72,7 +72,7 @@ export class DxLink {
         const q = out.get(e.eventSymbol); if (!q) return;
         if (e.eventType === 'Quote') { q.bid = num(e.bidPrice); q.ask = num(e.askPrice); }
         else if (e.eventType === 'Trade') { const p = num(e.price); if (p > 0) q.last = p; }
-        else if (e.eventType === 'Summary') { q.prevClose = num(e.prevDayClosePrice); const c = num(e.dayClosePrice); if (c > 0) q.dayClose = c; }
+        else if (e.eventType === 'Summary') { q.prevClose = num(e.prevDayClosePrice); const c = num(e.dayClosePrice); if (c > 0) q.dayClose = c; q.dayId = num(e.dayId); q.prevDayId = num(e.prevDayId); }
         else if (e.eventType === 'Greeks') { q.theo = num(e.price); q.iv = num(e.volatility); q.delta = num(e.delta); q.theta = num(e.theta); }
         if (!done.has(e.eventSymbol) && isDone(e.eventSymbol, q)) done.add(e.eventSymbol);
         if (done.size >= want.size) { clearTimeout(quietTimer); quietTimer = setTimeout(finish, 150); }

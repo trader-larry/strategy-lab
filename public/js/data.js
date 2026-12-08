@@ -34,7 +34,7 @@ export async function underlyingPrices(symbols) {
       for (const s of symbols) {
         const q = snap.get(s) || {};
         const last = q.last > 0 ? q.last : q.mid > 0 ? q.mid : q.dayClose > 0 ? q.dayClose : null;
-        if (last) out.set(s, { last, prevClose: q.prevClose, source: 'tastytrade' });
+        if (last) out.set(s, { last, prevClose: q.prevClose, source: 'tastytrade', summary: { dayId: q.dayId, prevDayId: q.prevDayId, dayClose: q.dayClose, prevClose: q.prevClose } });
       }
     } catch (e) { console.warn('DXLink underlying snapshot failed', e); }
   }
@@ -89,7 +89,7 @@ export async function priceLegs(items) {
 // "previous close" is today's close.
 // Returns { close, prevClose, date, today, ext, extLabel } or null
 const nyClock = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-export async function sessionChange(symbol, last) {
+export async function sessionChange(symbol, last, summary) {
   if (!live()) return null;
   let bars;
   try { bars = await dx.candles(symbol, 12, 6000, true); } catch { return null; }
@@ -102,7 +102,18 @@ export async function sessionChange(symbol, last) {
   const weekday = !['Sat', 'Sun'].includes(wd.replace(',', ''));
   const open = weekday && mins >= 570 && mins < 960;
   const out = { close: b1.c, prevClose: b0.c, date, today: date === today };
-  if (!open && last > 0 && Math.abs(last - b1.c) >= 0.005) {
+  // Official closes from the Summary event beat candle closes (a candle's last trade can differ from the
+  // closing auction). dayId / prevDayId are days since 1970-01-01.
+  const idDate = (id) => (id > 0 ? new Date(id * 864e5).toISOString().slice(0, 10) : null);
+  if (summary) {
+    if (idDate(summary.prevDayId) === date && summary.prevClose > 0) out.close = summary.prevClose; // rolled over to the next day
+    else if (idDate(summary.dayId) === date) {
+      if (summary.dayClose > 0 && !open) out.close = summary.dayClose;
+      else if (open && last > 0) out.close = last;
+      if (summary.prevClose > 0) out.prevClose = summary.prevClose;
+    }
+  }
+  if (!open && last > 0 && Math.abs(last - out.close) >= 0.005) {
     out.ext = last;
     out.extLabel = weekday && mins < 570 && date !== today ? 'Pre-market' : 'After hours';
   }
@@ -204,7 +215,7 @@ export async function quickIdeas(symbol, date, templates, opts = {}) {
   }
   await priceLegs(items);
   const ideas = items.map((it) => ({ ...it, ...evaluate(it.s, it), strategyId: it.s.id, strategyName: it.s.name, template: it.s.template }));
-  const session = await sessionChange(symbol, S);
+  const session = await sessionChange(symbol, S, prices.get(symbol)?.summary);
   return { symbol, S, prevClose: prices.get(symbol)?.prevClose, session, iv, em, expiry: exp.date, dte: exp.dte, expirations: exps.map((e) => ({ date: e.date, dte: e.dte })),
     ivRank: m?.ivRank ?? null, earnings: m?.earnings || null, chainSource: ch.source, ideas };
 }
