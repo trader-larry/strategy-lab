@@ -171,12 +171,32 @@ export async function scan(strategies, symbolsFor, onProgress = () => {}) {
     try { chains.set(sym, await getChain(sym)); } catch (e) { chains.set(sym, { error: e.message }); }
     onProgress(`Loading option chains… ${++n}/${symbols.length}`);
   });
-  const items = [], skipped = [];
+  const items = [], skipped = [], rangeItems = [];
   for (const { s, sym } of jobs) {
     const ch = chains.get(sym), m = metrics[sym], S = prices.get(sym)?.last;
     const skip = (why) => skipped.push({ strategy: s.name, strategyId: s.id, symbol: sym, why });
     if (!S) { skip('no price'); continue; }
     if (!ch || ch.error) { skip(ch?.error || 'no option chain'); continue; }
+    if (s.strikeMode === 'itm' && s.template === 'buy_write') {
+      // Every call strike in the % in-the-money range, in EVERY expiration inside the DTE range
+      // (the Options Dashboard's buy-write scanner).
+      const lo = (s.itmMin ?? 10) / 100, hi = (s.itmMax ?? 30) / 100;
+      let n0 = 0;
+      for (const exp of ch.expirations) {
+        if (!(exp.dte >= s.dteMin && exp.dte <= s.dteMax) || expiryTime(exp.date) <= Date.now()) continue;
+        const iv = ivForExpiry(m, exp.date), T = yearsTo(exp.date);
+        for (const k of exp.strikes) {
+          const itm = (S - k.strike) / S;
+          if (!(k.strike < S) || itm < lo || itm > hi) continue;
+          n0++;
+          rangeItems.push({ s, symbol: sym, expiry: exp.date, dte: exp.dte, S, prevClose: prices.get(sym)?.prevClose, iv, T, em: iv > 0 ? expectedMove(S, iv, T) : null,
+            itmPct: itm, legs: [{ type: 'S', strike: 0, qty: 1 }, { type: 'C', strike: k.strike, qty: -1, streamer: k.callStreamer, symbol: k.call }], fill: s.fill,
+            ivRank: m?.ivRank ?? null, earnings: m?.earnings || null, multiplier: ch.multiplier || 100, chainSource: ch.source });
+        }
+      }
+      if (!n0) skip(`no call ${s.itmMin ?? 10}-${s.itmMax ?? 30}% in the money between ${s.dteMin} and ${s.dteMax} DTE`);
+      continue;
+    }
     const exp = pickExpiration(ch, s);
     if (!exp) { skip(`no expiration between ${s.dteMin} and ${s.dteMax} days`); continue; }
     const iv = ivForExpiry(m, exp.date);
@@ -187,10 +207,53 @@ export async function scan(strategies, symbolsFor, onProgress = () => {}) {
     items.push({ s, symbol: sym, expiry: exp.date, dte: exp.dte, S, prevClose: prices.get(sym)?.prevClose, iv, T, em, legs: b.legs, fill: s.fill,
       ivRank: m?.ivRank ?? null, earnings: m?.earnings || null, multiplier: ch.multiplier || 100, chainSource: ch.source });
   }
-  onProgress(`Pricing ${items.length} ideas…`);
+  onProgress(`Pricing ${items.length + rangeItems.length} ideas…`);
   await priceLegs(items);
-  const ideas = items.map((it) => ({ ...it, ...evaluate(it.s, it), strategyId: it.s.id, strategyName: it.s.name, template: it.s.template }));
+  await priceRange(rangeItems, onProgress);
+  const all = [...items, ...rangeItems].filter((it) => !it.drop);
+  let ideas = all.map((it) => ({ ...it, ...evaluate(it.s, it), strategyId: it.s.id, strategyName: it.s.name, template: it.s.template }));
+  // "best per symbol" strategies keep one idea per symbol: the best passing one by return per year, else the best overall
+  const best = new Map();
+  for (const i of ideas) {
+    if (!i.s.strikeMode || i.s.strikeMode !== 'itm' || i.s.listAll !== false) continue;
+    const key = i.strategyId + '|' + i.symbol, cur = best.get(key);
+    const better = !cur || (cur.fails.length > 0 && !i.fails.length) || (!!cur.fails.length === !!i.fails.length && (i.annual ?? -1) > (cur.annual ?? -1));
+    if (better) best.set(key, i);
+  }
+  ideas = ideas.filter((i) => !(i.s.strikeMode === 'itm' && i.s.listAll === false) || best.get(i.strategyId + '|' + i.symbol) === i);
   return { ideas, skipped };
+}
+
+// Price the buy-write range candidates. With tastytrade: REST quotes (bid / ask / last / open interest /
+// volume), 100 symbols a call; a call with no usable price at the strategy's price mode is dropped, like the
+// dashboard. Without: Black-Scholes at the expiration's IV (no open interest or volume).
+async function priceRange(items, onProgress) {
+  if (!items.length) return;
+  const quotes = new Map();
+  if (live()) {
+    const syms = [...new Set(items.map((it) => it.legs[1].symbol).filter(Boolean))];
+    let done = 0;
+    await pool(Array.from({ length: Math.ceil(syms.length / 100) }, (_, i) => syms.slice(i * 100, i * 100 + 100)), 3, async (batch) => {
+      const list = await getJSON('/api/option-quotes?symbols=' + encodeURIComponent(batch.join(','))).catch(() => []);
+      for (const q of list) quotes.set(q.symbol, q);
+      onProgress(`Quoting calls… ${Math.min(syms.length, done += batch.length)}/${syms.length}`);
+    });
+  }
+  for (const it of items) {
+    const stock = it.legs[0], call = it.legs[1];
+    stock.price = it.S;
+    const q = quotes.get(call.symbol);
+    if (q) {
+      const mid = q.bid > 0 && q.ask > 0 ? (q.bid + q.ask) / 2 : null;
+      const p = it.fill === 'natural' || it.fill === 'bid' ? q.bid : it.fill === 'last' ? q.last : mid;
+      if (!(p > 0)) { it.drop = true; continue; }
+      Object.assign(call, { price: p, bid: q.bid, ask: q.ask });
+      Object.assign(it, { oi: q.oi, volume: q.volume, delta: q.delta, spreadPct: mid ? (q.ask - q.bid) / mid : null, priceSource: 'live' });
+    } else if (it.iv > 0) {
+      call.price = bsPrice('C', it.S, call.strike, it.T, it.iv);
+      it.priceSource = 'model';
+    } else it.drop = true;
+  }
 }
 
 // One symbol, one expiration, several templates (the Quick Ideas view)

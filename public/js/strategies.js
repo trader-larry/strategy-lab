@@ -26,7 +26,7 @@ export function newStrategy(over = {}) {
     name: 'New strategy', template: 'bull_put_spread', enabled: true, symbols: '',
     dteMin: 21, dteMax: 45, dteTarget: 30, emMult: 1, wing: 1, fill: 'mid', strikeMode: 'em', strikePct: 10,
     ivRankMin: null, ivRankMax: null, minPop: null, minCredit: null, maxDebit: null, maxLoss: null, minRR: null,
-    minAnnual: null, minProtection: null, minExtrinsic: null,
+    minAnnual: null, minProtection: null, minExtrinsic: null, minOI: null, minVol: null, itmMin: 10, itmMax: 30, listAll: true,
     earnings: 'any', autoTrack: false, notes: '', ...over,
   };
 }
@@ -41,10 +41,13 @@ export function defaultStrategies() {
   ];
 }
 
+// The Options Dashboard's buy-write scanner settings: every call 10-30% in the money, 20-60 DTE, mid price,
+// open interest >= 50, volume >= 5, return per year >= 12%, every candidate listed, best return first.
+export const BUY_WRITE_RULES = { strikeMode: 'itm', itmMin: 10, itmMax: 30, dteMin: 20, dteMax: 60, dteTarget: 40, fill: 'mid',
+  minOI: 50, minVol: 5, minAnnual: 0.12, minProtection: null, earnings: 'any', listAll: true };
 export function defaultBuyWrite() {
-  return newStrategy({ id: 'sdef5', name: 'DITM Buy-Write', template: 'buy_write', dteMin: 30, dteMax: 60, dteTarget: 45, emMult: 1.5,
-    minAnnual: 0.12, minProtection: 0.08, earnings: 'avoid',
-    notes: 'Buy 100 shares and sell a deep in-the-money call about 1.5 expected moves below the price. Defaults until Larry\'s own rules are in.' });
+  return newStrategy({ id: 'sdef5', name: 'DITM Buy-Write', template: 'buy_write', emMult: 1.5, ...BUY_WRITE_RULES,
+    notes: 'Buy 100 shares, sell a deep in-the-money call. Same rules as the Options Dashboard buy-write scanner.' });
 }
 
 // Pick the expiration with DTE in [min, max] closest to target.
@@ -55,14 +58,15 @@ export function pickExpiration(chain, s) {
 }
 
 // Concrete legs for a template: [{ type, strike, qty, streamer }] or { error }
-export function buildLegs(templateId, exp, S, em, { emMult = 1, wing = 1, strikeMode = 'em', strikePct = 10 } = {}) {
+export function buildLegs(templateId, exp, S, em, { emMult = 1, wing = 1, strikeMode = 'em', strikePct = 10, itmMin = 10, itmMax = 30 } = {}) {
   const t = TEMPLATES[templateId];
   if (!t) return { error: 'unknown template' };
   const ks = exp.strikes;
   const nearest = (x) => ks.reduce((bi, k, i) => (Math.abs(k.strike - x) < Math.abs(ks[bi].strike - x) ? i : bi), 0);
   const atm = nearest(S);
   // short strikes: price ± expected move × multiplier, or price ± a percent
-  const dist = strikeMode === 'pct' ? S * (strikePct || 0) / 100 : em * emMult;
+  // ('itm' = a % in-the-money range: the scanner lists every strike in it; one idea uses its middle)
+  const dist = strikeMode === 'pct' ? S * (strikePct || 0) / 100 : strikeMode === 'itm' ? S * ((itmMin ?? 10) + (itmMax ?? 30)) / 200 : em * emMult;
   let up = nearest(S + dist), dn = nearest(S - dist);
   if (up <= atm) up = Math.min(ks.length - 1, atm + 1);
   if (dn >= atm) dn = Math.max(0, atm - 1);
@@ -124,6 +128,8 @@ export function evaluate(s, ctx) {
     if (s.earnings === 'avoid' && inside) fails.push(`earnings ${e} before expiration`);
     if (s.earnings === 'only' && !inside) fails.push('no earnings before expiration');
   }
+  if (s.minOI != null && ctx.oi != null && ctx.oi < s.minOI) fails.push(`OI ${ctx.oi} < ${s.minOI}`);
+  if (s.minVol != null && ctx.volume != null && ctx.volume < s.minVol) fails.push(`volume ${ctx.volume} < ${s.minVol}`);
   if (legs.some((l) => !(l.price >= 0))) fails.push('missing option prices');
   idea.fails = fails;
   return idea;

@@ -589,6 +589,17 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === '/api/metrics') return send(res, 200, await metrics((url.searchParams.get('symbols') || '').split(',')));
     if (p === '/api/chain') return send(res, 200, await chain(url.searchParams.get('symbol')));
+    if (p === '/api/option-quotes') {
+      // REST quotes for option symbols (OCC, as the chain lists them): bid / ask / last / open interest / volume.
+      // The same tastytrade endpoint the Options Dashboard's buy-write scanner reads.
+      if (!isConfigured() || lastError) return send(res, 200, []);
+      const syms = (url.searchParams.get('symbols') || '').split(',').map((x) => x.trim()).filter(Boolean).slice(0, 100);
+      if (!syms.length) return send(res, 200, []);
+      const items = (await tt(`/market-data/by-type?equity-option=${syms.map(encodeURIComponent).join(',')}`)).items || [];
+      const n = (v) => (v === null || v === undefined || v === '' ? null : Number(v));
+      return send(res, 200, items.map((q) => ({ symbol: q.symbol, bid: n(q.bid), ask: n(q.ask), last: n(q.last), oi: n(q['open-interest']),
+        volume: n(q['day-volume'] ?? q.volume), delta: n(q.delta ?? q.greeks?.delta) })));
+    }
     if (p === '/api/expected-move') return send(res, 200, await expectedMove(url.searchParams.get('symbol')));
     if (p === '/api/free/quotes') {
       const syms = (url.searchParams.get('symbols') || '').split(',').filter(Boolean).slice(0, 100);

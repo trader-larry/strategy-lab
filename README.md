@@ -7,7 +7,9 @@ it reads market data only.
   from the expected move for that expiration and shows each trade's max loss, max gain, PoP, breakeven and
   price.
 - **DITM Buy-Write**: buy 100 shares and sell a deep in-the-money call. Shows return if called (and per year),
-  downside protection and the call's extrinsic value, with filters for each.
+  downside protection and the call's extrinsic value, with filters for each. The scan uses the Options Dashboard
+  buy-write scanner's rules: every call 10-30% in the money in every expiration 20-60 DTE, priced at mid,
+  open interest >= 50, volume >= 5, return/yr >= 12%, best return/yr first (all editable on the Strategies tab).
 - **Strategies**: saved sets of criteria: the trade (call, call spread, bull put spread, put, put spread,
   bear call spread, iron condor, iron butterfly, long straddle, DITM buy-write), DTE range, short strike as a multiple of the
   expected move, wing width, IV rank range, minimum PoP, credit, reward/risk, max loss and earnings rules.

@@ -132,3 +132,6 @@ tr.clickable:hover td { background: var(--neut-bg); }
 #chart-foot { margin-top: 6px; }
 .q-ext { font-size: 15px; color: var(--muted); margin: 2px 0 4px; } .q-ext b { color: var(--text); font-weight: 600; }
 .idea .foot .bw { flex-basis: 100%; order: 3; }
+
+.earn-in{color:#f59e0b}
+.tag.deep{background:rgba(34,197,94,.15);color:#22c55e}

@@ -1,6 +1,6 @@
 // Strategy Lab UI: Quick Ideas, Scanner, Strategies, Idea Tracker, Settings.
 import * as data from './data.js';
-import { TEMPLATES, QUICK, newStrategy, defaultStrategies, defaultBuyWrite, legsText } from './strategies.js';
+import { TEMPLATES, QUICK, newStrategy, defaultStrategies, defaultBuyWrite, BUY_WRITE_RULES, legsText } from './strategies.js';
 import { expiryTime } from './math.js';
 import { openChart, setTrackHandler } from './chart.js';
 
@@ -247,6 +247,7 @@ function renderScan() {
     h.innerHTML = `<h3 style="margin:0">${esc(s.name)}</h3><span class="tag ${t.dir}">${esc(t.name)}</span><span class="muted small">${passN} passed</span>`;
     box.append(h);
     if (!rows.length) { const p = document.createElement('p'); p.className = 'muted small'; p.textContent = 'No ideas met the filters.'; box.append(p); continue; }
+    if (s.template === 'buy_write') { renderBuyWrite(box, s, rows); continue; }
     const tbl = document.createElement('table');
     tbl.innerHTML = `<thead><tr><th>Symbol</th><th class="num">Price</th><th>Expiry</th><th>Legs</th><th class="num">Cr / Db</th><th class="num">Max loss</th><th class="num">Max gain</th>
       <th class="num">PoP</th><th class="num">R/R</th><th class="num" title="Return on the money at risk, per year">Ret/yr</th><th class="num">Breakeven</th><th class="num">IV</th><th class="num">IVR</th><th>Earnings</th><th>Data</th><th></th></tr></thead><tbody></tbody>`;
@@ -275,6 +276,39 @@ function renderScan() {
   }
 }
 
+// The buy-write table: the Options Dashboard scanner's columns, best return per year first
+function renderBuyWrite(box, s, rows) {
+  rows = [...rows].sort((a, b) => (a.fails.length - b.fails.length) || ((b.annual ?? -1) - (a.annual ?? -1)));
+  const tbl = document.createElement('table');
+  const n = (v, d = 0) => (v == null || isNaN(v) ? '—' : Number(v).toLocaleString(undefined, { maximumFractionDigits: d }));
+  tbl.innerHTML = `<thead><tr><th>Symbol</th><th class="num">Stock</th><th class="num">Strike</th><th>Expiry</th><th class="num">DTE</th><th class="num">% ITM</th>
+    <th class="num" title="Call price at the strategy's price mode">Premium</th><th class="num">Bid</th><th class="num">Ask</th><th class="num">Spread%</th>
+    <th class="num" title="Return if called away, on the net cost">ROR%</th><th class="num" title="Return if called away, per year">Ann%</th>
+    <th class="num" title="Downside protection: how far the stock can fall before a loss">DSP%</th><th class="num">Breakeven</th><th class="num">Delta</th>
+    <th class="num">OI</th><th class="num">Vol</th><th>Earnings</th><th>Depth</th><th>Data</th><th></th></tr></thead><tbody></tbody>`;
+  const tb = tbl.querySelector('tbody');
+  for (const it of rows) {
+    const call = it.legs.find((l) => l.type === 'C') || {};
+    const itm = it.itmPct ?? (it.S - call.strike) / it.S;
+    const earnIn = it.earnings?.date && it.earnings.date <= it.expiry;
+    const tr = document.createElement('tr'); if (it.fails.length) tr.className = 'fail';
+    tr.innerHTML = `<td><b>${esc(it.symbol)}</b></td><td class="num">${px(it.S)}</td><td class="num">${n(call.strike, 2)}</td><td>${day(it.expiry)}</td><td class="num">${it.dte}</td>
+      <td class="num">${pct(itm, 1)}</td><td class="num">${px(call.price)}</td><td class="num">${call.bid == null ? '—' : px(call.bid)}</td><td class="num">${call.ask == null ? '—' : px(call.ask)}</td>
+      <td class="num">${it.spreadPct == null ? '—' : pct(it.spreadPct, 1)}</td><td class="num">${pct(it.ifCalled, 2)}</td><td class="num"><b>${pct(it.annual, 1)}</b></td>
+      <td class="num">${pct(it.protection, 1)}</td><td class="num">${it.breakevens.map((b) => b.toFixed(2)).join(' / ')}</td><td class="num">${it.delta == null ? '—' : Number(it.delta).toFixed(2)}</td>
+      <td class="num">${n(it.oi)}</td><td class="num">${n(it.volume)}</td>
+      <td>${it.earnings?.date ? (earnIn ? '<b class="earn-in" title="Earnings before expiration">' : '<span>') + day(it.earnings.date) + (earnIn ? '</b>' : '</span>') : ''}</td>
+      <td>${itm >= 0.10 ? '<span class="tag deep">Deep</span>' : ''}</td><td><span class="tag ${it.priceSource}" title="${esc(SRC_TEXT[it.priceSource])}">${it.priceSource}</span></td>
+      <td>${it.fails.length ? `<span class="why">${esc(it.fails.join('; '))}</span>` : '<button class="small track">Track</button>'}</td>`;
+    tr.classList.add('clickable'); tr.title = 'Click to see this trade on a chart';
+    tr.onclick = (e) => { if (!e.target.closest('button')) openChart(it); };
+    const b = tr.querySelector('.track');
+    if (b) b.onclick = () => { b.textContent = trackIdea(it) ? 'Tracked ✓' : 'Already'; b.disabled = true; };
+    tb.append(tr);
+  }
+  const wrap = document.createElement('div'); wrap.className = 'tbl-wrap'; wrap.append(tbl); box.append(wrap);
+}
+
 // ---------- Strategies ----------
 const PCT_FIELDS = new Set(['ivRankMin', 'ivRankMax', 'minPop', 'minAnnual', 'minProtection']);
 function field(s, key, label, type = 'number', extra = '') {
@@ -292,22 +326,25 @@ function renderStrategies() {
         <input type="text" data-k="name" value="${esc(s.name)}">
         <button class="small ghost dup" title="Duplicate">⧉</button><button class="small ghost del" title="Delete">✕</button></div>
       <label class="two">Trade<select data-k="template">${Object.entries(TEMPLATES).map(([id, t]) => `<option value="${id}" ${id === s.template ? 'selected' : ''}>${esc(t.name)} (${t.dir})</option>`).join('')}</select></label>
-      <label>Price at<select data-k="fill"><option value="mid" ${s.fill === 'mid' ? 'selected' : ''}>Mid</option><option value="natural" ${s.fill === 'natural' ? 'selected' : ''}>Natural</option></select></label>
+      <label>Price at<select data-k="fill">${[['mid', 'Mid'], ['natural', 'Natural'], ...(s.template === 'buy_write' ? [['bid', 'Bid'], ['last', 'Last']] : [])].map(([v, t]) => `<option value="${v}" ${s.fill === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
       <label>Watchlist<select data-k="watchlist">${lists().map((w) => `<option value="${w.id}" ${w.id === (listById(s.watchlist) ? s.watchlist : lists()[0]?.id) ? 'selected' : ''}>${esc(w.name)}</option>`).join('')}<option value="custom" ${s.watchlist === 'custom' ? 'selected' : ''}>Custom symbols…</option></select></label>
       <label class="two ${s.watchlist === 'custom' ? '' : 'hidden'}">Custom symbols<input type="text" data-k="symbols" value="${esc(s.symbols)}" placeholder="e.g. SPY QQQ IWM"></label>
       <fieldset><legend>Expiration and strikes</legend>
         ${field(s, 'dteMin', 'Min DTE')}${field(s, 'dteMax', 'Max DTE')}${field(s, 'dteTarget', 'Target DTE')}
-        <label>Short strike by<select data-k="strikeMode"><option value="em" ${s.strikeMode !== 'pct' ? 'selected' : ''}>Expected move</option><option value="pct" ${s.strikeMode === 'pct' ? 'selected' : ''}>% from price</option></select></label>
-        ${s.strikeMode === 'pct' ? field(s, 'strikePct', '% from price', 'number', 'step="0.5" min="0"') : field(s, 'emMult', 'Short strike × EM', 'number', 'step="0.05" min="0.1"')}
-        ${field(s, 'wing', 'Wing (strikes)', 'number', 'step="1" min="1"')}
+        <label>Short strike by<select data-k="strikeMode">${[['em', 'Expected move'], ['pct', '% from price'], ...(s.template === 'buy_write' ? [['itm', '% in the money range']] : [])].map(([v, t]) => `<option value="${v}" ${(s.strikeMode || 'em') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+        ${s.strikeMode === 'itm' && s.template === 'buy_write' ? field(s, 'itmMin', 'Min % ITM', 'number', 'step="1" min="0"') + field(s, 'itmMax', 'Max % ITM', 'number', 'step="1" min="0"')
+          : s.strikeMode === 'pct' ? field(s, 'strikePct', '% from price', 'number', 'step="0.5" min="0"') : field(s, 'emMult', 'Short strike × EM', 'number', 'step="0.05" min="0.1"')}
+        ${s.template === 'buy_write' ? '' : field(s, 'wing', 'Wing (strikes)', 'number', 'step="1" min="1"')}
         <label>Earnings<select data-k="earnings">${[['any', 'Any'], ['avoid', 'Avoid before expiry'], ['only', 'Only with earnings']].map(([v, t]) => `<option value="${v}" ${s.earnings === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
       </fieldset>
       <fieldset><legend>Filters (blank = no filter)</legend>
         ${field(s, 'ivRankMin', 'IV rank min %')}${field(s, 'ivRankMax', 'IV rank max %')}${field(s, 'minPop', 'Min PoP %')}
         ${field(s, 'minCredit', 'Min credit $', 'number', 'step="0.05"')}${field(s, 'maxDebit', 'Max debit $', 'number', 'step="0.05"')}${field(s, 'maxLoss', 'Max loss $')}
         ${field(s, 'minRR', 'Min reward/risk', 'number', 'step="0.05"')}${field(s, 'minAnnual', 'Min return/yr %', 'number', 'step="0.5"')}
-        ${s.template === 'buy_write' ? field(s, 'minProtection', 'Min protection %', 'number', 'step="0.5"') + field(s, 'minExtrinsic', 'Min extrinsic $', 'number', 'step="0.05"') : ''}
+        ${s.template === 'buy_write' ? field(s, 'minProtection', 'Min protection %', 'number', 'step="0.5"') + field(s, 'minExtrinsic', 'Min extrinsic $', 'number', 'step="0.05"')
+          + field(s, 'minOI', 'Min open interest', 'number', 'step="1" min="0"') + field(s, 'minVol', 'Min volume', 'number', 'step="1" min="0"') : ''}
       </fieldset>
+      ${s.template === 'buy_write' && s.strikeMode === 'itm' ? `<label class="check full"><input type="checkbox" data-k="listAll" ${s.listAll !== false ? 'checked' : ''}> List every strike and expiration that qualifies (off = only the best per symbol)</label>` : ''}
       <label class="check full"><input type="checkbox" data-k="autoTrack" ${s.autoTrack ? 'checked' : ''}> Track every idea that passes, automatically, when a scan runs</label>
       <label class="full">Notes<input type="text" data-k="notes" value="${esc(s.notes)}"></label>`;
     card.oninput = card.onchange = (e) => {
@@ -454,6 +491,12 @@ $('#theme').onclick = () => setTheme(document.documentElement.dataset.theme === 
   if (!state.settings.addedBuyWrite) {
     if (!state.strategies.some((x) => x.template === 'buy_write')) state.strategies.push(defaultBuyWrite());
     state.settings.addedBuyWrite = true; save('strategies'); save('settings');
+  }
+  // the buy-write moved to the Options Dashboard scanner's rules: update the built-in one once, keeping its name / list / on-off
+  if (!state.settings.bwRulesV2) {
+    const bw = state.strategies.find((x) => x.id === 'sdef5');
+    if (bw) Object.assign(bw, BUY_WRITE_RULES, { notes: defaultBuyWrite().notes });
+    state.settings.bwRulesV2 = true; save('strategies'); save('settings');
   }
   // older strategies: custom symbols in `symbols`, no `watchlist`
   for (const x of state.strategies) if (x.watchlist === undefined) x.watchlist = (x.symbols || '').trim() ? 'custom' : lists()[0].id;
