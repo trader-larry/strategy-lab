@@ -1,6 +1,6 @@
 // Idea chart: price history, the expected-move cone to expiration, profit (green) and loss (red) zones
 // at expiration, breakevens, strikes, earnings, and a point you drag to read the payoff at any price.
-import { payoffAt, expiryTime } from './math.js';
+import { payoffAt, expiryTime, bsPrice } from './math.js';
 import { TEMPLATES, legsText } from './strategies.js';
 import { priceHistory } from './data.js';
 
@@ -52,7 +52,7 @@ async function getBars(symbol) {
 }
 
 export async function openChart(idea) {
-  cur = { idea, bars: null, handleS: null };
+  cur = { idea, bars: null, handleS: null, handleT: null, pinned: false };
   const m = $('#chart-modal'); m.classList.remove('hidden');
   renderHead();
   draw();
@@ -89,7 +89,7 @@ function renderHead() {
     </div>`;
   const b = $('#chart-track');
   if (b) b.onclick = () => { const ok = onTrack?.(it); b.textContent = ok ? 'Tracked ✓' : 'Already tracked'; b.disabled = true; };
-  $('#chart-foot').textContent = 'Drag the point (or move the mouse over the right side) to see the profit or loss at expiration for any price. '
+  $('#chart-foot').textContent = 'Move the mouse over the right side, or drag the point, to see the estimated profit or loss at any price on any day up to expiration (Black-Scholes at each leg\'s implied volatility, so it is an estimate). Click to pin the point; click again to move it. '
     + 'Green and red show where the trade makes or loses money at expiration. The dotted cone is the expected move (1 standard deviation).';
 }
 
@@ -123,6 +123,19 @@ function draw() {
   const yInv = (py) => lo + (B - py) / (B - T) * (hi - lo);
   const mult = it.multiplier || 100;
   const pnlAt = (p) => payoffAt(it.legs, it.net, p) * mult;
+  // Estimated P/L on any day before expiration: each option repriced by Black-Scholes at the price and the time left,
+  // at the vol implied by its own entry price (so the estimate starts at the entry value), else the idea's IV.
+  const yr = 365 * 864e5, tr0 = it.tracked;
+  const t0 = tr0 ? Date.parse(tr0.createdAt) : now, S0 = tr0?.entry?.S ?? S;
+  if (!cur.vols) cur.vols = it.legs.map((l) => (l.type === 'S' ? null : impliedVol(l.type, S0, l.strike, Math.max(1 / 365, (expT - t0) / yr), l.price) || iv || null));
+  const valueAt = (p, ms) => it.legs.reduce((a, l, i) => {
+    if (l.type === 'S') return a + l.qty * p;
+    const Tl = (expT - ms) / yr, v = cur.vols[i];
+    const px = Tl <= 0 || !v ? Math.max(0, l.type === 'C' ? p - l.strike : l.strike - p) : bsPrice(l.type, p, l.strike, Tl, v);
+    return a + l.qty * px;
+  }, 0);
+  const pnlOn = (p, ms) => (ms >= expT ? pnlAt(p) : (valueAt(p, ms) - it.net) * mult);
+  const xInv = (px) => now + (expT - now) * Math.max(0, Math.min(1, (px - xNow) / Math.max(1, xEnd - xNow)));
 
   // grid + right axis
   for (const v of niceTicks(lo, hi)) {
@@ -199,31 +212,52 @@ function draw() {
   el('circle', { cx: xNow, cy: y(S), r: 5, fill: C.accent, stroke: C.panel, 'stroke-width': 2 }, svg);
   pill(svg, R + 2, y(S), S.toFixed(2), C.accent);
 
-  // draggable payoff point
-  const hS = cur.handleS ?? S;
+  // movable point: any price on any day up to expiration (estimated P/L before expiration)
+  const hS = cur.handleS ?? S, hT = Math.min(expT, Math.max(now, cur.handleT ?? expT));
   const g = el('g', {}, svg);
-  const guide = el('line', { x1: xNow, y1: y(S), x2: xEnd, y2: y(hS), stroke: C.text, 'stroke-width': 1, 'stroke-dasharray': '2 3', opacity: 0.5 }, g);
-  const handle = el('circle', { cx: xEnd, cy: y(hS), r: 8, fill: C.panel, stroke: C.accent, 'stroke-width': 3, style: 'cursor:ns-resize' }, g);
+  const vline = el('line', { x1: xFut(hT), x2: xFut(hT), y1: T, y2: B, stroke: C.accent, 'stroke-width': 1, 'stroke-dasharray': '3 3', opacity: 0.5 }, g);
+  const guide = el('line', { x1: xNow, y1: y(S), x2: xFut(hT), y2: y(hS), stroke: C.text, 'stroke-width': 1, 'stroke-dasharray': '2 3', opacity: 0.5 }, g);
+  const handle = el('circle', { cx: xFut(hT), cy: y(hS), r: 8, fill: C.panel, stroke: C.accent, 'stroke-width': 3, style: 'cursor:move' }, g);
   const tip = $('#chart-tip');
-  const show = (p) => {
-    p = Math.max(lo, Math.min(hi, p));
-    cur.handleS = p;
-    handle.setAttribute('cy', y(p)); guide.setAttribute('y2', y(p));
-    const v = pnlAt(p);
-    const capped = it.maxGain != null && Math.abs(v - it.maxGain) < 0.5 ? ' (max gain)' : it.maxLoss != null && Math.abs(v + it.maxLoss) < 0.5 ? ' (max loss)' : '';
+  const fmtDay = (ms) => { const d = new Date(ms); return `${MON[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`; };
+  const show = (p, ms) => {
+    p = Math.max(lo, Math.min(hi, p)); ms = Math.min(expT, Math.max(now, ms));
+    if (expT - ms < 864e5 / 2) ms = expT;                       // snap the last half day to expiration
+    cur.handleS = p; cur.handleT = ms;
+    const hx = xFut(ms);
+    handle.setAttribute('cx', hx); handle.setAttribute('cy', y(p));
+    guide.setAttribute('x2', hx); guide.setAttribute('y2', y(p)); vline.setAttribute('x1', hx); vline.setAttribute('x2', hx);
+    const atExp = ms >= expT, v = pnlOn(p, ms), vExp = pnlAt(p);
+    const days = Math.round((ms - now) / 864e5);
+    const capped = atExp && it.maxGain != null && Math.abs(v - it.maxGain) < 0.5 ? ' (max gain)' : atExp && it.maxLoss != null && Math.abs(v + it.maxLoss) < 0.5 ? ' (max loss)' : '';
     tip.classList.remove('hidden');
     tip.className = v >= 0 ? 'win' : 'lose';
-    tip.innerHTML = `${esc(it.symbol)} at <b>$${p.toFixed(2)}</b> on ${dayYear(it.expiry)} (${((p / S - 1) * 100).toFixed(1)}%)<br><b>${money(v)}</b>${capped}`;
+    tip.innerHTML = `${esc(it.symbol)} at <b>$${p.toFixed(2)}</b> (${((p / S - 1) * 100).toFixed(1)}%) on ${atExp ? dayYear(it.expiry) + ' (expiration)' : `${fmtDay(ms)} (${days === 0 ? 'today' : days + (days === 1 ? ' day' : ' days') + ' from now'})`}`
+      + `<br><b>${money(v)}</b>${atExp ? capped : ' <span class="muted">est.</span>'}`
+      + (atExp ? '' : `<br><span class="muted">At expiration: ${money(vExp)}</span>`)
+      + `<br><span class="muted small">${cur.pinned ? 'Pinned · click to move again' : 'Click to pin'}</span>`;
     const wrapW = $('#chart-wrap').clientWidth;
-    tip.style.left = Math.min(wrapW - 230, xEnd - 240) + 'px';
-    tip.style.top = Math.max(0, Math.min(H - 60, y(p) - 26)) + 'px';
+    tip.style.left = Math.max(0, Math.min(wrapW - 250, hx - 260)) + 'px';
+    tip.style.top = Math.max(0, Math.min(H - 80, y(p) - 30)) + 'px';
   };
   let dragging = false;
-  const toPrice = (ev) => { const r = svg.getBoundingClientRect(); return yInv((ev.clientY - r.top) * (H / r.height)); };
-  const inFuture = (ev) => { const r = svg.getBoundingClientRect(); return (ev.clientX - r.left) * (W / r.width) >= xNow; };
-  handle.onpointerdown = (ev) => { dragging = true; handle.setPointerCapture(ev.pointerId); ev.preventDefault(); };
+  const pt = (ev) => { const r = svg.getBoundingClientRect(); return { px: (ev.clientX - r.left) * (W / r.width), py: (ev.clientY - r.top) * (H / r.height) }; };
+  const at = (ev) => { const { px, py } = pt(ev); return [yInv(py), xInv(px)]; };
+  const inFuture = (ev) => pt(ev).px >= xNow;
+  handle.onpointerdown = (ev) => { dragging = true; handle.setPointerCapture(ev.pointerId); ev.preventDefault(); ev.stopPropagation(); };
   handle.onpointerup = () => { dragging = false; };
-  svg.onpointermove = (ev) => { if (dragging || inFuture(ev)) show(toPrice(ev)); };
-  svg.onpointerdown = (ev) => { if (inFuture(ev)) show(toPrice(ev)); };
-  show(hS);
+  svg.onpointermove = (ev) => { if (dragging || (!cur.pinned && inFuture(ev))) show(...at(ev)); };
+  svg.onpointerdown = (ev) => { if (!inFuture(ev)) return; cur.pinned = !cur.pinned; show(...at(ev)); };
+  show(hS, hT);
+}
+
+// Volatility that makes Black-Scholes match a price (bisection); null when it can't
+function impliedVol(type, S, K, T, price) {
+  if (!(price > 0) || !(T > 0)) return null;
+  const intrinsic = Math.max(0, type === 'C' ? S - K : K - S);
+  if (price <= intrinsic + 1e-4) return 0.05;
+  let lo = 0.01, hi = 5;
+  if (bsPrice(type, S, K, T, hi) < price) return null;
+  for (let i = 0; i < 60; i++) { const m = (lo + hi) / 2; if (bsPrice(type, S, K, T, m) > price) hi = m; else lo = m; }
+  return (lo + hi) / 2;
 }
