@@ -89,7 +89,7 @@ function renderHead() {
     </div>`;
   const b = $('#chart-track');
   if (b) b.onclick = () => { const ok = onTrack?.(it); b.textContent = ok ? 'Tracked ✓' : 'Already tracked'; b.disabled = true; };
-  $('#chart-foot').textContent = 'Move the mouse over the right side, or drag the point, to see the estimated profit or loss at any price on any day up to expiration (Black-Scholes at each leg\'s implied volatility, so it is an estimate). Click to pin the point; click again to move it. '
+  $('#chart-foot').textContent = 'Move the mouse over the right side, or drag the point, to see the estimated profit or loss at any price on any day up to expiration (Black-Scholes at each leg\'s implied volatility, so it is an estimate). Click to pin the point; drag a pinned point to move it, or click the chart to let it follow the mouse again. '
     + 'Green and red show where the trade makes or loses money at expiration. The dotted cone is the expected move (1 standard deviation).';
 }
 
@@ -235,7 +235,7 @@ function draw() {
     tip.innerHTML = `${esc(it.symbol)} at <b>$${p.toFixed(2)}</b> (${((p / S - 1) * 100).toFixed(1)}%) on ${atExp ? dayYear(it.expiry) + ' (expiration)' : `${fmtDay(ms)} (${days === 0 ? 'today' : days + (days === 1 ? ' day' : ' days') + ' from now'})`}`
       + `<br><b>${money(v)}</b>${atExp ? capped : ' <span class="muted">est.</span>'}`
       + (atExp ? '' : `<br><span class="muted">At expiration: ${money(vExp)}</span>`)
-      + `<br><span class="muted small">${cur.pinned ? 'Pinned · click to move again' : 'Click to pin'}</span>`;
+      + `<br><span class="muted small">${cur.pinned ? 'Pinned · drag the point, or click the chart to let it follow the mouse again' : 'Click to pin'}</span>`;
     const wrapW = $('#chart-wrap').clientWidth;
     tip.style.left = Math.max(0, Math.min(wrapW - 250, hx - 260)) + 'px';
     tip.style.top = Math.max(0, Math.min(H - 80, y(p) - 30)) + 'px';
@@ -244,8 +244,14 @@ function draw() {
   const pt = (ev) => { const r = svg.getBoundingClientRect(); return { px: (ev.clientX - r.left) * (W / r.width), py: (ev.clientY - r.top) * (H / r.height) }; };
   const at = (ev) => { const { px, py } = pt(ev); return [yInv(py), xInv(px)]; };
   const inFuture = (ev) => pt(ev).px >= xNow;
-  handle.onpointerdown = (ev) => { dragging = true; handle.setPointerCapture(ev.pointerId); ev.preventDefault(); ev.stopPropagation(); };
-  handle.onpointerup = () => { dragging = false; };
+  // While the point follows the mouse it sits under the cursor, so a click on it PINS it
+  // (it used to start a drag and swallow the click). Once pinned, pressing it drags it.
+  handle.onpointerdown = (ev) => {
+    ev.preventDefault(); ev.stopPropagation();
+    if (!cur.pinned) { cur.pinned = true; show(...at(ev)); return; }
+    dragging = true; handle.setPointerCapture(ev.pointerId);
+  };
+  handle.onpointerup = (ev) => { if (dragging) { dragging = false; show(...at(ev)); } };
   svg.onpointermove = (ev) => { if (dragging || (!cur.pinned && inFuture(ev))) show(...at(ev)); };
   svg.onpointerdown = (ev) => { if (!inFuture(ev)) return; cur.pinned = !cur.pinned; show(...at(ev)); };
   show(hS, hT);
