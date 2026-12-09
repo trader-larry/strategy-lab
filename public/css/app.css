@@ -188,3 +188,10 @@ th[data-sort="desc"]::after { content: ' ▼'; font-size: 9px; }
 .crow label > input, .crow label > select, .crow label > button { order: 2; flex-basis: 100%; margin-top: 2px; }
 .crow label > button { flex-basis: auto; }
 .crow label::after { order: 1; }
+
+/* collapsible strategy cards */
+.st-head .fold { width: 26px; padding: 2px 0; }
+.st-sum { grid-column: 1 / -1; margin: -2px 0 4px 34px; }
+.st:not(.collapsed) .st-sum { display: none; }
+.st.collapsed > :not(.st-head):not(.st-sum) { display: none !important; }
+.st.collapsed { align-self: start; }

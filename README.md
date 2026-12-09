@@ -10,6 +10,9 @@ it reads market data only.
   downside protection and the call's extrinsic value, with filters for each. The scan uses the Options Dashboard
   buy-write scanner's rules: every call 10-30% in the money in every expiration 20-60 DTE, priced at mid,
   open interest >= 50, volume >= 5, return/yr >= 12%, best return/yr first (all editable on the Strategies tab).
+- **Short Put (Cash-Secured Put)**: sell one put below the price. The starter strategy uses the Options Dashboard
+  cash-secured put scanner's rules: every put 10-30% out of the money, 20-60 DTE, mid price, OI >= 50, volume >= 5,
+  |delta| <= 0.50, return/yr >= 12%, best return/yr first. ROR = premium / (strike - premium).
 - **Calculator**: the Buy-Write calculator from the Options Dashboard (same formulas): load a ticker, pick an expiration
   and strike (or type the numbers from your order ticket) to see return if called, annualized, downside protection, the
   target net debit, a put comparison and, with an entry date, what closing early earns. "Track idea" adds it to the Idea Tracker.
