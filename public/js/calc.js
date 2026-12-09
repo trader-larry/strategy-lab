@@ -449,7 +449,7 @@ function cvTrack() {
   onTrack({
     strategyId: 'calc-conv', strategyName: 'Conversion calculator', template: 'conversion', symbol: ticker, expiry: exp, dte: Math.round(r.d), multiplier: 100,
     S, net, credit: 0, debit: net, iv: ivForExpiry(metrics, exp) || null, em: null, ivRank: metrics?.ivRank ?? null, pop: r.c.profit > 0 ? 1 : 0,
-    maxGain: r.c.profit, maxLoss: r.c.profit < 0 ? -r.c.profit : 0, annual: r.ann / 100, rr: r.ror / 100, breakevens: [net],
+    maxGain: r.c.profit, maxLoss: r.c.profit < 0 ? -r.c.profit : 0, annual: r.ann / 100, rr: r.ror / 100, breakevens: [],
     priceSource: L ? L.source : 'manual', earnings: metrics?.earnings || null, legs,
   }) ? ($('cv-track').textContent = 'Tracked ✓') : ($('cv-track').textContent = 'Already tracked');
   setTimeout(() => { $('cv-track').textContent = 'Track idea'; }, 2500);

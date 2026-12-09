@@ -1,7 +1,7 @@
 // Idea chart: price history, the expected-move cone to expiration, profit (green) and loss (red) zones
 // at expiration, breakevens, strikes, earnings, and a point you drag to read the payoff at any price.
 import { payoffAt, expiryTime, bsPrice } from './math.js';
-import { TEMPLATES, legsText } from './strategies.js';
+import { TEMPLATES, legsText, isLocked, shownBreakevens, priceText } from './strategies.js';
 import { priceHistory } from './data.js';
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -68,21 +68,23 @@ window.addEventListener('resize', () => { if (cur) draw(); });
 
 function renderHead() {
   const it = cur.idea, t = TEMPLATES[it.template] || { name: it.template, dir: '' };
-  const be = (it.breakevens || []).map((b) => b.toFixed(2)).join(' / ') || '—';
-  const price = it.net < 0 ? `${(-it.net).toFixed(2)} credit` : `${it.net.toFixed(2)} debit`;
+  const locked = isLocked(it);
+  const be = shownBreakevens(it).map((b) => b.toFixed(2)).join(' / ') || '—';
+  const price = priceText(it);
   const tr = it.tracked;
   const last = tr?.marks?.[tr.marks.length - 1];
   const pnl = tr?.status === 'closed' ? tr.result?.pnl : last?.pnl;
   $('#chart-head').innerHTML = `
     <div class="ch-title"><b>${esc(it.symbol)}</b> <b class="ch-px" title="${last?.S ? 'Price at the last mark' : 'Price when the idea was built'}">$${(last?.S ?? it.S).toFixed(2)}</b> <span>${esc(it.strategyName || t.name)}</span> <span class="tag ${t.dir}">${esc(t.name)}</span>
       ${it.priceSource ? `<span class="tag ${it.priceSource}">${esc(it.priceSource)}</span>` : ''}</div>
-    <div class="ch-legs">${esc(legsText(it.legs))} · ${dayYear(it.expiry)} · ${price} · breakeven ${be}</div>
+    <div class="ch-legs">${esc(legsText(it.legs))} · ${dayYear(it.expiry)} · ${price}${locked ? '' : ` · breakeven ${be}`}</div>
     <div class="ch-stats">
-      <div><b class="down">${it.maxLoss == null ? 'Uncapped' : '$' + Math.round(it.maxLoss).toLocaleString()}</b><span>Max loss</span></div>
+      <div><b class="${it.maxLoss == null || it.maxLoss >= 0.5 ? 'down' : ''}">${it.maxLoss == null ? 'Uncapped' : '$' + Math.round(it.maxLoss).toLocaleString()}</b><span>Max loss</span></div>
       <div><b class="up">${it.maxGain == null ? 'Uncapped' : '$' + Math.round(it.maxGain).toLocaleString()}</b><span>Max gain</span></div>
       <div><b>${it.pop == null ? '—' : Math.round(it.pop * 100) + '%'}</b><span>PoP</span></div>
       <div><b>${it.iv ? (it.iv * 100).toFixed(1) + '%' : '—'}</b><span>IV</span></div>
-      ${it.protection != null ? `<div><b>${((it.ifCalled ?? it.rr) * 100).toFixed(1)}%</b><span>${it.ifCalled != null ? 'If called' : 'Return on risk'} (${(it.annual * 100).toFixed(1)}%/yr)</span></div>
+      ${locked && it.rr != null ? `<div><b>${(it.rr * 100).toFixed(1)}%</b><span>Return (${(it.annual * 100).toFixed(1)}%/yr)</span></div>` : ''}
+      ${!locked && it.protection != null ? `<div><b>${((it.ifCalled ?? it.rr) * 100).toFixed(1)}%</b><span>${it.ifCalled != null ? 'If called' : 'Return on risk'} (${(it.annual * 100).toFixed(1)}%/yr)</span></div>
         <div><b>${(it.protection * 100).toFixed(1)}%</b><span>Protection</span></div><div><b>${it.extrinsic.toFixed(2)}</b><span>Extrinsic</span></div>` : ''}
       ${tr ? `<div><b class="${pnl == null || Math.round(pnl) === 0 ? '' : pnl > 0 ? 'up' : 'down'}">${pnl == null ? '—' : money(pnl)}</b><span>${tr.status === 'closed' ? 'Result' : 'P&L now'}</span></div>`
         : '<div><button class="primary small" id="chart-track">Track idea</button><span>&nbsp;</span></div>'}
@@ -90,7 +92,8 @@ function renderHead() {
   const b = $('#chart-track');
   if (b) b.onclick = () => { const ok = onTrack?.(it); b.textContent = ok ? 'Tracked ✓' : 'Already tracked'; b.disabled = true; };
   $('#chart-foot').textContent = 'Move the mouse over the right side, or drag the point, to see the estimated profit or loss at any price on any day up to expiration (Black-Scholes at each leg\'s implied volatility, so it is an estimate). Click to pin the point; drag a pinned point to move it, or click the chart to let it follow the mouse again. '
-    + 'Green and red show where the trade makes or loses money at expiration. The dotted cone is the expected move (1 standard deviation).';
+    + (locked ? 'A conversion locks in its result at expiration whatever the price does, so it has no breakeven. '
+      : 'Green and red show where the trade makes or loses money at expiration. ') + 'The dotted cone is the expected move (1 standard deviation).';
 }
 
 function draw() {
@@ -113,7 +116,8 @@ function draw() {
   const emAt = (ms) => S * iv * Math.sqrt(Math.max(0, (ms - now) / (365 * 864e5)));
   const emEnd = emAt(expT);
   // price range
-  const vals = [S + emEnd * 1.15, S - emEnd * 1.15, ...(it.breakevens || [])];
+  const bes = shownBreakevens(it), locked = isLocked(it);
+  const vals = [S + emEnd * 1.15, S - emEnd * 1.15, ...bes];
   for (const b of bars) vals.push(b.h ?? b.c, b.l ?? b.c);
   for (const l of it.legs) if (l.type !== 'S' && Math.abs(l.strike - S) < Math.max(emEnd * 2.5, S * 0.15)) vals.push(l.strike);
   if (cur.handleS != null) vals.push(cur.handleS);
@@ -122,7 +126,8 @@ function draw() {
   const y = (p) => B - (B - T) * (p - lo) / (hi - lo);
   const yInv = (py) => lo + (B - py) / (B - T) * (hi - lo);
   const mult = it.multiplier || 100;
-  const pnlAt = (p) => payoffAt(it.legs, it.net, p) * mult;
+  // a locked trade's result at expiration is its max gain at any price (that figure already includes fees and dividends)
+  const pnlAt = (p) => (isLocked(it) && it.maxGain != null ? it.maxGain : payoffAt(it.legs, it.net, p) * mult);
   // Estimated P/L on any day before expiration: each option repriced by Black-Scholes at the price and the time left,
   // at the vol implied by its own entry price (so the estimate starts at the entry value), else the idea's IV.
   const yr = 365 * 864e5, tr0 = it.tracked;
@@ -143,9 +148,9 @@ function draw() {
     text(svg, R + 6, y(v) + 4, v.toLocaleString(undefined, { maximumFractionDigits: 2 }), { 'font-size': 11, fill: C.muted });
   }
   // profit / loss zones at expiration (future side)
-  const edges = [lo, ...(it.breakevens || []).filter((b) => b > lo && b < hi).sort((a, b) => a - b), hi];
+  const edges = [lo, ...bes.filter((b) => b > lo && b < hi).sort((a, b) => a - b), hi];
   for (let i = 0; i < edges.length - 1; i++) {
-    const mid = (edges[i] + edges[i + 1]) / 2, win = pnlAt(mid) > 0;
+    const mid = (edges[i] + edges[i + 1]) / 2, win = locked ? (it.maxGain ?? pnlAt(mid)) > 0 : pnlAt(mid) > 0;
     el('rect', { x: xNow, y: y(edges[i + 1]), width: xEnd - xNow, height: y(edges[i]) - y(edges[i + 1]), fill: win ? C.up : C.down, opacity: 0.1 }, svg);
   }
   // strikes
@@ -188,10 +193,15 @@ function draw() {
     pill(svg, xEnd, clampY(y(S - emEnd) + 14), '$' + (S - emEnd).toFixed(2), C.down, '#fff', 'end');
   }
   // breakevens
-  for (const be of it.breakevens || []) {
+  for (const be of bes) {
     if (be < lo || be > hi) continue;
     el('line', { x1: L, x2: xEnd, y1: y(be), y2: y(be), stroke: C.accent, 'stroke-width': 1.3 }, svg);
     pill(svg, L + 6, y(be), `Breakeven ${be.toFixed(2)}`, C.panel, C.text).firstChild.setAttribute('stroke', C.border);
+  }
+  // a locked trade: one label for the result at any price
+  if (locked && it.maxGain != null) {
+    const g = it.maxGain >= 0;
+    pill(svg, xNow + (xEnd - xNow) / 2, T + 12, `${g ? 'Locked profit' : 'Locked loss'} ${money(it.maxGain)} at any price`, g ? C.up : C.down, '#fff', 'middle');
   }
   // today + expiry labels, earnings
   el('line', { x1: xNow, x2: xNow, y1: T, y2: B, stroke: C.border, 'stroke-dasharray': '4 4' }, svg);

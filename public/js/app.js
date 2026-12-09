@@ -1,6 +1,6 @@
 // Strategy Lab UI: Quick Ideas, Scanner, Strategies, Idea Tracker, Settings.
 import * as data from './data.js';
-import { TEMPLATES, QUICK, RANGE_MODE, newStrategy, defaultStrategies, defaultBuyWrite, defaultShortPut, defaultConversion, defaultPfcs, BUY_WRITE_RULES, legsText } from './strategies.js';
+import { TEMPLATES, QUICK, RANGE_MODE, newStrategy, defaultStrategies, defaultBuyWrite, defaultShortPut, defaultConversion, defaultPfcs, BUY_WRITE_RULES, legsText, isLocked, shownBreakevens, priceText } from './strategies.js';
 import { expiryTime } from './math.js';
 import { openChart, setTrackHandler } from './chart.js';
 import { initCalc } from './calc.js';
@@ -85,21 +85,22 @@ $('#tabs').onclick = (e) => { const b = e.target.closest('button'); if (b) showT
 // ---------- idea card ----------
 function ideaCard(it, { title } = {}) {
   const t = TEMPLATES[it.template];
-  const be = it.breakevens.map((b) => b.toFixed(2)).join(' / ') || '—';
-  const price = it.net < 0 ? `${px(-it.net)} credit` : `${px(it.net)} debit`;
+  const be = shownBreakevens(it).map((b) => b.toFixed(2)).join(' / ') || '—';
+  const price = priceText(it, px), locked = isLocked(it);
   const el = document.createElement('div');
   el.className = 'idea';
   el.innerHTML = `
     <h4>${esc(title || t.name)} <span class="tag ${t.dir}">${t.dir}</span><span class="tag src ${it.priceSource}" title="${esc(SRC_TEXT[it.priceSource])}">${esc(it.priceSource)}</span></h4>
     <div class="stats">
-      <div class="loss"><b>${it.maxLoss == null ? 'Uncapped' : Math.round(it.maxLoss).toLocaleString()}</b><span>Max Loss</span></div>
+      <div class="${it.maxLoss == null || it.maxLoss >= 0.5 ? 'loss' : ''}"><b>${it.maxLoss == null ? 'Uncapped' : Math.round(it.maxLoss).toLocaleString()}</b><span>Max Loss</span></div>
       <div class="gain"><b>${it.maxGain == null ? 'Uncapped' : Math.round(it.maxGain).toLocaleString()}</b><span>Max Gain</span></div>
       <div><b>${pct(it.pop)}</b><span>PoP</span></div>
     </div>
     <div class="foot">
       <span class="legs">${esc(legsText(it.legs))} · ${day(it.expiry)}</span>
-      <span class="muted">${price} · breakeven ${be}</span>
-      ${it.protection != null ? `<span class="muted bw">${it.ifCalled != null ? 'If called' : 'Return on risk'} ${pct(it.ifCalled ?? it.rr, 1)} (${pct(it.annual, 1)}/yr) · protection ${pct(it.protection, 1)} · extrinsic ${px(it.extrinsic)}</span>` : ''}
+      <span class="muted">${locked ? `${price} · profit locked at any price` : `${price} · breakeven ${be}`}</span>
+      ${locked && it.rr != null ? `<span class="muted bw">Return ${pct(it.rr, 1)} (${pct(it.annual, 1)}/yr)</span>` : ''}
+      ${!locked && it.protection != null ? `<span class="muted bw">${it.ifCalled != null ? 'If called' : 'Return on risk'} ${pct(it.ifCalled ?? it.rr, 1)} (${pct(it.annual, 1)}/yr) · protection ${pct(it.protection, 1)} · extrinsic ${px(it.extrinsic)}</span>` : ''}
       <button class="small track">Track idea</button>
     </div>`;
   el.onclick = (e) => { if (!e.target.closest('button')) openChart(it); };
