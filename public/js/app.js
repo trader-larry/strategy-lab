@@ -1,6 +1,6 @@
 // Strategy Lab UI: Quick Ideas, Scanner, Strategies, Idea Tracker, Settings.
 import * as data from './data.js';
-import { TEMPLATES, QUICK, RANGE_MODE, newStrategy, defaultStrategies, defaultBuyWrite, defaultShortPut, defaultConversion, BUY_WRITE_RULES, legsText } from './strategies.js';
+import { TEMPLATES, QUICK, RANGE_MODE, newStrategy, defaultStrategies, defaultBuyWrite, defaultShortPut, defaultConversion, defaultPfcs, BUY_WRITE_RULES, legsText } from './strategies.js';
 import { expiryTime } from './math.js';
 import { openChart, setTrackHandler } from './chart.js';
 import { initCalc } from './calc.js';
@@ -251,6 +251,7 @@ function renderScan() {
     box.append(h);
     if (!rows.length) { const p = document.createElement('p'); p.className = 'muted small'; p.textContent = 'No ideas met the filters.'; box.append(p); continue; }
     if (s.template === 'conversion') { renderConversion(box, s, rows); continue; }
+    if (s.template === 'put_financed_call_spread' && s.strikeMode === 'pfcs') { renderRsb(box, s, rows); continue; }
     if (RANGE_MODE[s.template]) { renderRange(box, s, rows); continue; }
     const tbl = document.createElement('table');
     tbl.innerHTML = `<thead><tr><th>Symbol</th><th class="num">Price</th><th>Expiry</th><th>Legs</th><th class="num">Cr / Db</th><th class="num">Max loss</th><th class="num">Max gain</th>
@@ -365,6 +366,46 @@ function renderConversion(box, s, rows) {
   const wrap = document.createElement('div'); wrap.className = 'tbl-wrap'; wrap.append(tbl); box.append(wrap);
 }
 
+// RSB table: the stock screen, then the trade, best credit share (nearest the target) first
+function renderRsb(box, s, rows) {
+  const tgt = s.creditShare ?? 0.2, dist = (i) => (i.share == null ? 9 : Math.abs(i.share - tgt));
+  rows = [...rows].sort((a, b) => (a.fails.length - b.fails.length) || (a.scr?.offHigh ?? 0) - (b.scr?.offHigh ?? 0));
+  const tbl = document.createElement('table');
+  const n = (v, d = 0) => (v == null || isNaN(v) ? '—' : Number(v).toLocaleString(undefined, { maximumFractionDigits: d }));
+  const sg = (v, d = 1, suf = '') => (v == null || !isFinite(v) ? '—' : (v > 0 ? '+' : '') + v.toFixed(d) + suf);
+  const bench = (s.benchmark || 'SPY').toUpperCase();
+  tbl.innerHTML = `<thead><tr><th>Symbol</th><th class="num">Stock</th><th class="num" title="Last close vs the 52-week high">52w off high</th><th class="num" title="5-day % move (z = against every 5-day move over the year)">5D % (z)</th>
+    <th class="num" title="5-day move minus ${bench}'s, in % points">vs ${esc(bench)}</th><th class="num" title="(last − 20-day EMA) ÷ 14-day ATR">ATR vs 20EMA</th><th title="Up today and back over the 5-day EMA within 2 sessions (a daily stand-in for an intraday turn)">Turn</th>
+    <th>Expiry</th><th>Legs</th><th class="num">Cr / Db</th><th class="num" title="Credit as a share of the max profit (target ${(tgt * 100).toFixed(0)}%)">Cr % max</th><th class="num">Max gain</th>
+    <th class="num">Breakeven</th><th class="num" title="52-week low">Support</th><th class="num" title="Close below this ends the idea: entry − ${s.killAtr ?? 2} ATR">Kill</th><th class="num">ATR</th><th>Earnings</th><th class="num">IVR</th><th class="num" title="Thinnest leg's open interest">OI</th><th>Data</th><th></th></tr></thead><tbody></tbody>`;
+  const tb = tbl.querySelector('tbody');
+  for (const it of rows) {
+    const c = it.scr || {}, put = it.legs.find((l) => l.type === 'P');
+    const earnIn = it.earnings?.date && it.earnings.date <= it.expiry;
+    const tr = document.createElement('tr'); tr._it = it; if (it.fails.length) tr.className = 'fail';
+    tr.innerHTML = `<td><b>${esc(it.symbol)}</b></td><td class="num">${px(it.S)}</td><td class="num down">${sg(c.offHigh * 100, 1, '%')}</td>
+      <td class="num ${c.chg5 > 0 ? 'up' : 'down'}">${sg(c.chg5 * 100, 1, '%')} <span class="muted">(z ${sg(c.z5, 1)})</span></td><td class="num">${sg(c.vsBench, 1)}</td>
+      <td class="num">${sg(c.atrVsEma, 1)}</td><td>${c.turnedUp ? '<span class="tag up-tag">Turned up</span>' : '—'}</td>
+      <td>${day(it.expiry)} <span class="muted">${it.dte}d</span></td><td>${esc(legsText(it.legs))}</td><td class="num">${it.net < 0 ? px(-it.net) + ' cr' : px(it.net) + ' db'}</td>
+      <td class="num ${dist(it) <= 0.05 ? 'up' : ''}">${it.share == null ? '—' : pct(it.share, 0)}</td><td class="num up">${it.maxGain == null ? '—' : money(it.maxGain)}</td>
+      <td class="num">${it.breakevens.map((b) => b.toFixed(2)).join(' / ')}</td>
+      <td class="num ${put && c.low52 && put.strike <= c.low52 ? 'up' : ''}" title="${put && c.low52 ? (put.strike <= c.low52 ? 'puts at or under support' : 'puts over support') : ''}">${px(c.low52)}</td>
+      <td class="num down">${px(it.kill)}</td><td class="num">${px(c.atr)}</td>
+      <td>${it.earnings?.date ? (earnIn ? '<span class="muted" title="Earnings before expiration: normal for a LEAP">' : '<span>') + day(it.earnings.date) + '</span>' : ''}</td>
+      <td class="num">${pct(it.ivRank)}</td><td class="num">${n(it.oi)}</td><td><span class="tag ${it.priceSource}" title="${esc(SRC_TEXT[it.priceSource])}">${it.priceSource}</span></td>
+      <td>${it.fails.length ? `<span class="why">${esc(it.fails.join('; '))}</span>` : '<button class="small track">Track</button>'}</td>`;
+    tr.classList.add('clickable'); tr.title = 'Click to see this trade on a chart';
+    tr.onclick = (e) => { if (!e.target.closest('button')) openChart(it); };
+    const b = tr.querySelector('.track');
+    if (b) b.onclick = () => { b.textContent = trackIdea(it) ? 'Tracked ✓' : 'Already'; b.disabled = true; };
+    tb.append(tr);
+  }
+  makeSortable(tbl, s.id, [(i) => i.symbol, (i) => i.S, (i) => i.scr?.offHigh, (i) => i.scr?.chg5, (i) => i.scr?.vsBench, (i) => i.scr?.atrVsEma, (i) => (i.scr?.turnedUp ? 1 : 0),
+    (i) => i.expiry, (i) => legsText(i.legs), (i) => i.net, (i) => i.share, (i) => i.maxGain, (i) => i.breakevens[0], (i) => i.scr?.low52, (i) => i.kill, (i) => i.scr?.atr,
+    (i) => i.earnings?.date, (i) => i.ivRank, (i) => i.oi, (i) => i.priceSource]);
+  const wrap = document.createElement('div'); wrap.className = 'tbl-wrap'; wrap.append(tbl); box.append(wrap);
+}
+
 // Click a header to sort by it (again = reverse). Ideas that missed the filters stay at the bottom; blanks sort last.
 // The choice is remembered per strategy.
 const SORTS = JSON.parse(localStorage.getItem('sl-scan-sort') || '{}');
@@ -400,7 +441,7 @@ function makeSortable(tbl, key, getters) {
 }
 
 // ---------- Strategies ----------
-const PCT_FIELDS = new Set(['ivRankMin', 'ivRankMax', 'minPop', 'minAnnual', 'minProtection']);
+const PCT_FIELDS = new Set(['ivRankMin', 'ivRankMax', 'minPop', 'minAnnual', 'minProtection', 'creditShare']);
 function field(s, key, label, type = 'number', extra = '') {
   let v = s[key];
   if (PCT_FIELDS.has(key) && v != null) v = +(v * 100).toFixed(2);
@@ -413,7 +454,8 @@ const saveCollapsed = () => localStorage.setItem('sl-st-collapsed', JSON.stringi
 function stSummary(s) {
   const t = TEMPLATES[s.template];
   const wl = s.watchlist === 'custom' ? 'custom symbols' : (listById(s.watchlist) || lists()[0])?.name || '';
-  const strikes = isRangeMode(s) && s.template === 'conversion' ? `strikes ±${s.convPct ?? 15}%${s.itmOnly !== false ? ', ITM only' : ''} · ${s.funding === 'margin' ? 'margin' : 'cash'}`
+  const strikes = s.template === 'put_financed_call_spread' && s.strikeMode === 'pfcs' ? `${s.offHighMin ?? 0}-${s.offHighMax ?? 100}% off high${s.requireTurnUp !== false ? ', turned up' : ''} · credit ≈${Math.round((s.creditShare ?? 0.2) * 100)}% of max`
+    : isRangeMode(s) && s.template === 'conversion' ? `strikes ±${s.convPct ?? 15}%${s.itmOnly !== false ? ', ITM only' : ''} · ${s.funding === 'margin' ? 'margin' : 'cash'}`
     : isRangeMode(s) ? (s.template === 'buy_write' ? `${s.itmMin ?? 10}-${s.itmMax ?? 30}% ITM` : `${s.otmMin ?? 10}-${s.otmMax ?? 30}% OTM`)
     : s.strikeMode === 'pct' ? `${s.strikePct}% from price` : `${s.emMult}× EM`;
   return `${esc(t?.name || s.template)} · ${esc(wl)} · ${s.dteMin}-${s.dteMax} DTE · ${strikes}${s.enabled ? '' : ' · off'}`;
@@ -434,8 +476,11 @@ function renderStrategies() {
       <label class="two ${s.watchlist === 'custom' ? '' : 'hidden'}">Custom symbols<input type="text" data-k="symbols" value="${esc(s.symbols)}" placeholder="e.g. SPY QQQ IWM"></label>
       <fieldset><legend>Expiration and strikes</legend>
         ${field(s, 'dteMin', 'Min DTE')}${field(s, 'dteMax', 'Max DTE')}${field(s, 'dteTarget', 'Target DTE')}
-        <label>Short strike by<select data-k="strikeMode">${[['em', 'Expected move'], ['pct', '% from price'], ...(s.template === 'buy_write' ? [['itm', '% in the money range']] : s.template === 'short_put' ? [['otm', '% out of the money range']] : s.template === 'conversion' ? [['conv', 'Every strike within ±% of price']] : [])].map(([v, t]) => `<option value="${v}" ${(s.strikeMode || 'em') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
-        ${isRangeMode(s) && s.template === 'conversion' ? field(s, 'convPct', 'Strike ±% of price', 'number', 'step="1" min="1"')
+        <label>Short strike by<select data-k="strikeMode">${[['em', 'Expected move'], ['pct', '% from price'], ...(s.template === 'buy_write' ? [['itm', '% in the money range']] : s.template === 'short_put' ? [['otm', '% out of the money range']] : s.template === 'conversion' ? [['conv', 'Every strike within ±% of price']] : s.template === 'put_financed_call_spread' ? [['pfcs', 'RSB screen + rules']] : [])].map(([v, t]) => `<option value="${v}" ${(s.strikeMode || 'em') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+        ${s.template === 'put_financed_call_spread' && s.strikeMode === 'pfcs' ? `<label>Short call at<select data-k="shortCallAt">${[['high52', '52-week high'], ['high3m', '3-month high']].map(([v, t]) => `<option value="${v}" ${(s.shortCallAt || 'high52') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`
+            + field(s, 'creditShare', 'Target credit % of max', 'number', 'step="1" min="0"')
+            + `<label class="check" title="Only put strikes at or under the 52-week low"><input type="checkbox" data-k="putsAtSupport" ${s.putsAtSupport ? 'checked' : ''}> Puts at support</label>`
+          : isRangeMode(s) && s.template === 'conversion' ? field(s, 'convPct', 'Strike ±% of price', 'number', 'step="1" min="1"')
             + `<label class="check" title="Only strikes at or below the stock price (the call you sell is in the money)"><input type="checkbox" data-k="itmOnly" ${s.itmOnly !== false ? 'checked' : ''}> ITM only</label>`
           : isRangeMode(s) && s.template === 'buy_write' ? field(s, 'itmMin', 'Min % ITM', 'number', 'step="1" min="0"') + field(s, 'itmMax', 'Max % ITM', 'number', 'step="1" min="0"')
           : isRangeMode(s) ? field(s, 'otmMin', 'Min % OTM', 'number', 'step="1" min="0"') + field(s, 'otmMax', 'Max % OTM', 'number', 'step="1" min="0"')
@@ -451,6 +496,12 @@ function renderStrategies() {
           + field(s, 'minOI', 'Min open interest', 'number', 'step="1" min="0"') + field(s, 'minVol', 'Min volume', 'number', 'step="1" min="0"')
           + (s.template === 'short_put' ? field(s, 'maxDelta', 'Max |delta|', 'number', 'step="0.05" min="0" max="1"') : '') : ''}
       </fieldset>
+      ${s.template === 'put_financed_call_spread' && s.strikeMode === 'pfcs' ? `<fieldset><legend>Stock screen</legend>
+        ${field(s, 'offHighMin', 'Min % off 52w high', 'number', 'step="0.5"')}${field(s, 'offHighMax', 'Max % off 52w high', 'number', 'step="0.5"')}${field(s, 'min5d', 'Min 5-day %', 'number', 'step="0.5"')}
+        ${field(s, 'atrEmaMin', 'Min ATR vs 20 EMA', 'number', 'step="0.1"')}${field(s, 'atrEmaMax', 'Max ATR vs 20 EMA', 'number', 'step="0.1"')}${field(s, 'killAtr', 'Kill: ATRs under entry', 'number', 'step="0.1" min="0"')}
+        ${field(s, 'benchmark', 'Compare 5D with', 'text')}${field(s, 'vsBenchMin', 'Min 5D vs it (pts)', 'number', 'step="0.5"')}
+        <label class="check" title="Up today and back over the 5-day EMA within 2 sessions"><input type="checkbox" data-k="requireTurnUp" ${s.requireTurnUp !== false ? 'checked' : ''}> Turned up</label>
+      </fieldset>` : ''}
       ${s.template === 'conversion' ? `<fieldset><legend>Conversion</legend>
         <label title="Cash: you pay the full net debit. Margin: ~50% of the debit is yours (Reg T estimate), the rest borrowed at your margin rate.">Funding<select data-k="funding">${[['cash', 'Cash'], ['margin', 'Margin']].map(([v, t]) => `<option value="${v}" ${(s.funding || 'cash') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
         ${field(s, 'rf', 'Risk-free %', 'number', 'step="0.1" min="0" title="Your hurdle: money market / T-bill yield"')}${field(s, 'marginRate', 'Margin rate %', 'number', 'step="0.25" min="0"')}
@@ -634,6 +685,10 @@ setScanCollapsed(!!localStorage.getItem('sl-scan-collapsed'));
   if (!state.settings.addedConversion) {
     if (!state.strategies.some((x) => x.template === 'conversion')) state.strategies.push(defaultConversion());
     state.settings.addedConversion = true; save('strategies'); save('settings');
+  }
+  if (!state.settings.addedRsb) {
+    if (!state.strategies.some((x) => x.template === 'put_financed_call_spread')) state.strategies.push(defaultPfcs());
+    state.settings.addedRsb = true; save('strategies'); save('settings');
   }
   // the buy-write moved to the Options Dashboard scanner's rules: update the built-in one once, keeping its name / list / on-off
   if (!state.settings.bwRulesV2) {

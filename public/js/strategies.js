@@ -21,6 +21,9 @@ export const TEMPLATES = {
   short_put:        { name: 'Short Put', dir: 'bullish', legs: [['-', 'P', 'dn']] },
   // Long 100 shares + long put + short call, same strike and expiration: worth exactly the strike at expiration,
   // so the profit is locked in at entry (strike - net debit, plus any dividend)
+  // Bullish LEAP: +1 call at the money, -1 call up at a recovery target (the 52-week high), -2 puts below
+  // sized so the whole thing opens for about a target credit. Built for a beaten-down stock that has turned up.
+  put_financed_call_spread: { name: 'RSB', dir: 'bullish', legs: [['+', 'C', 'atm'], ['-', 'C', 'up'], ['-', 'P', 'dn', 2]] },
   conversion:       { name: 'Conversion', dir: 'neutral', legs: [['+', 'S', 'stock'], ['+', 'P', 'atm'], ['-', 'C', 'atm']] },
 };
 // Templates whose scan can list every strike in a % range across every expiration in the DTE range
@@ -48,6 +51,7 @@ export function defaultStrategies() {
     defaultBuyWrite(),
     defaultShortPut(),
     defaultConversion(),
+    defaultPfcs(),
   ];
 }
 
@@ -77,6 +81,17 @@ export const CONVERSION_RULES = { strikeMode: 'conv', convPct: 15, itmOnly: true
 export function defaultConversion() {
   return newStrategy({ id: 'sdef7', name: 'Conversion', template: 'conversion', ...CONVERSION_RULES,
     notes: 'Long 100 shares + long put + short call at the same strike: a locked-in return. Same rules as the Options Dashboard conversion scanner.' });
+}
+
+// RSB (Ratio Super Bull) starter rules. The screen: 3-30% off the 52-week high, up over the last 5 days, within
+// -1..+2.5 ATR of the 20-day EMA, turned up. The trade: 250-800 DTE (nearest 450), long call at the money, short call
+// at the 52-week high, 2 puts at the strike whose credit is nearest 20% of the max profit. Kill: a close 2 ATR under entry.
+export const PFCS_RULES = { strikeMode: 'pfcs', dteMin: 250, dteMax: 800, dteTarget: 450, fill: 'mid',
+  offHighMin: 3, offHighMax: 30, min5d: 0, vsBenchMin: null, benchmark: 'SPY', atrEmaMin: -1, atrEmaMax: 2.5, requireTurnUp: true,
+  shortCallAt: 'high52', creditShare: 0.2, putsAtSupport: false, maxDebit: 1, killAtr: 2, earnings: 'any', listAll: false };
+export function defaultPfcs() {
+  return newStrategy({ id: 'sdef8', name: 'RSB (Ratio Super Bull)', template: 'put_financed_call_spread', ...PFCS_RULES,
+    notes: 'Stocks off their highs that have turned up: +1 ATM call, -1 call at the 52-week high, -2 puts for about a 20% credit, LEAP expiration.' });
 }
 
 // Conversion math, per contract (100 shares), the dashboard's formulas. D = net debit per share (stock + put - call).
@@ -117,12 +132,12 @@ export function buildLegs(templateId, exp, S, em, { emMult = 1, wing = 1, strike
   const w = Math.max(1, Math.round(wing));
   const idx = { atm, up, dn, 'up+wing': up + w, 'dn-wing': dn - w };
   const legs = [];
-  for (const [side, type, where] of t.legs) {
+  for (const [side, type, where, mult = 1] of t.legs) {
     if (type === 'S') { legs.push({ type: 'S', strike: 0, qty: side === '+' ? 1 : -1 }); continue; }
     const i = idx[where];
     if (i < 0 || i >= ks.length) return { error: 'not enough strikes' };
     const k = ks[i];
-    legs.push({ type, strike: k.strike, qty: side === '+' ? 1 : -1, streamer: type === 'C' ? k.callStreamer : k.putStreamer, symbol: type === 'C' ? k.call : k.put });
+    legs.push({ type, strike: k.strike, qty: (side === '+' ? 1 : -1) * mult, streamer: type === 'C' ? k.callStreamer : k.putStreamer, symbol: type === 'C' ? k.call : k.put });
   }
   if (new Set(legs.map((l) => l.type + l.strike + l.qty)).size !== legs.length) return { error: 'strikes overlap' };
   return { legs };
@@ -172,6 +187,15 @@ export function evaluate(s, ctx) {
       if (div > 0 && call) idea.earlyRisk = call.price - Math.max(0, S - K) < div;   // the call's time value is under the dividend
     } else { idea.conv = null; idea.rr = null; idea.annual = null; }
   }
+  if (s.template === 'put_financed_call_spread') {
+    const calls = legs.filter((l) => l.type === 'C').map((l) => l.strike).sort((a, b) => a - b);
+    const width = calls.length === 2 ? calls[1] - calls[0] : null;
+    if (width) {
+      const credit = -net, maxProfit = width + credit;        // per share, at the short call or above
+      idea.share = maxProfit > 0 ? credit / maxProfit : null;  // credit as a share of the max profit (negative = a debit)
+      idea.annual = null; idea.rr = idea.maxLoss >= 1 && idea.maxGain != null ? idea.maxGain / idea.maxLoss : null;
+    }
+  }
   const fails = [];
   if (s.template === 'conversion' && s.minExcess != null && s.minExcess !== '' && !(idea.conv?.excess >= s.minExcess))
     fails.push(`vs risk-free ${idea.conv ? idea.conv.excess.toFixed(2) : '-'} < ${s.minExcess} pts`);
@@ -201,5 +225,6 @@ export function evaluate(s, ctx) {
 
 export function legsText(legs) {
   const f = (k) => (Number.isInteger(k) ? k : k.toFixed(k * 2 % 1 === 0 ? 1 : 2));
-  return legs.map((l) => (l.type === 'S' ? `${l.qty > 0 ? '+' : '-'}${Math.abs(l.qty) * 100}sh` : `${l.qty > 0 ? '+' : '-'}${f(l.strike)}${l.type}`)).join('/');
+  return legs.map((l) => (l.type === 'S' ? `${l.qty > 0 ? '+' : '-'}${Math.abs(l.qty) * 100}sh`
+    : `${l.qty > 0 ? '+' : '-'}${Math.abs(l.qty) > 1 ? Math.abs(l.qty) + '×' : ''}${f(l.strike)}${l.type}`)).join('/');
 }

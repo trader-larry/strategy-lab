@@ -18,6 +18,11 @@ it reads market data only.
   mid price, cash funded, $2 fees, OI >= 10 on both options, return/yr >= 12% and above the risk-free rate (3.7%),
   dividends counted when the ex-date is before expiration (EA flags early assignment risk). Margin funding,
   risk-free and margin rates are editable on the Strategies tab.
+- **RSB (Ratio Super Bull)**: +1 call at the money, -1 call at the 52-week high, -2 puts below, LEAP expiration,
+  opened for about a target credit (20% of the max profit by default). The scan screens each stock first: % off the
+  52-week high (3-30%), 5-day move and its z-score, 5-day move vs a benchmark (SPY), ATR vs the 20-day EMA, and
+  "turned up" (up today and back over the 5-day EMA, a daily stand-in for an intraday turn). Kill = a close more than
+  2 ATR under entry. Every rule is editable; the defaults are guesses until the exact criteria are known.
 - **Calculator**: the Buy-Write and Conversion calculators from the Options Dashboard (same formulas): load a ticker, pick an expiration
   and strike (or type the numbers from your order ticket) to see return if called, annualized, downside protection, the
   target net debit, a put comparison and, with an entry date, what closing early earns. "Track idea" adds it to the Idea Tracker.

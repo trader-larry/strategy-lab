@@ -1,6 +1,7 @@
 // Market data for the app: status, metrics, chains, underlying prices and option prices,
 // live from tastytrade (REST via the local server + DXLink) or modeled from free data.
 import { DxLink } from './dxlink.js';
+import { stockStats } from './screen.js';
 import { bsPrice, yearsTo, ivForExpiry, expectedMove, payoffAt, expiryTime } from './math.js';
 import { TEMPLATES, RANGE_MODE, pickExpiration, buildLegs, evaluate, legPrice } from './strategies.js';
 
@@ -171,12 +172,58 @@ export async function scan(strategies, symbolsFor, onProgress = () => {}) {
     try { chains.set(sym, await getChain(sym)); } catch (e) { chains.set(sym, { error: e.message }); }
     onProgress(`Loading option chains… ${++n}/${symbols.length}`);
   });
+  // RSB strategies screen on daily bars (52-week range, 5-day move, ATR vs 20 EMA, turned up)
+  const stats = new Map(), rsb = strategies.filter((s) => s.template === 'put_financed_call_spread' && s.strikeMode === 'pfcs');
+  if (rsb.length) {
+    const need = [...new Set([...jobs.filter((j) => rsb.includes(j.s)).map((j) => j.sym), ...rsb.map((s) => (s.benchmark || 'SPY').toUpperCase())])];
+    let k = 0;
+    await pool(need, 3, async (sym) => {
+      const h = await priceHistory(sym, 400).catch(() => ({ bars: [] }));
+      stats.set(sym, stockStats(h.bars));
+      onProgress(`Loading daily bars… ${++k}/${need.length}`);
+    });
+  }
   const items = [], skipped = [], rangeItems = [];
   for (const { s, sym } of jobs) {
     const ch = chains.get(sym), m = metrics[sym], S = prices.get(sym)?.last;
     const skip = (why) => skipped.push({ strategy: s.name, strategyId: s.id, symbol: sym, why });
     if (!S) { skip('no price'); continue; }
     if (!ch || ch.error) { skip(ch?.error || 'no option chain'); continue; }
+    if (s.template === 'put_financed_call_spread' && s.strikeMode === 'pfcs') {
+      const st = stats.get(sym), bench = stats.get((s.benchmark || 'SPY').toUpperCase());
+      if (!st) { skip('no daily price history for the screen'); continue; }
+      const scr = { ...st, vsBench: bench?.chg5 != null && st.chg5 != null ? (st.chg5 - bench.chg5) * 100 : null, benchmark: (s.benchmark || 'SPY').toUpperCase() };
+      const off = -st.offHigh * 100, why = [];
+      if (s.offHighMin != null && off < s.offHighMin) why.push(`${off.toFixed(1)}% off the 52w high < ${s.offHighMin}%`);
+      if (s.offHighMax != null && off > s.offHighMax) why.push(`${off.toFixed(1)}% off the 52w high > ${s.offHighMax}%`);
+      if (s.min5d != null && !(st.chg5 * 100 >= s.min5d)) why.push(`5-day ${(st.chg5 * 100).toFixed(1)}% < ${s.min5d}%`);
+      if (s.vsBenchMin != null && !(scr.vsBench >= s.vsBenchMin)) why.push(`vs ${scr.benchmark} ${scr.vsBench == null ? '-' : scr.vsBench.toFixed(1)} < ${s.vsBenchMin} pts`);
+      if (s.atrEmaMin != null && !(st.atrVsEma >= s.atrEmaMin)) why.push(`${st.atrVsEma?.toFixed(1)} ATR vs the 20 EMA < ${s.atrEmaMin}`);
+      if (s.atrEmaMax != null && !(st.atrVsEma <= s.atrEmaMax)) why.push(`${st.atrVsEma?.toFixed(1)} ATR vs the 20 EMA > ${s.atrEmaMax}`);
+      if (s.requireTurnUp !== false && !st.turnedUp) why.push('not turned up');
+      if (why.length) { skip('screen: ' + why.join(', ')); continue; }
+      const exp = pickExpiration(ch, s);
+      if (!exp) { skip(`no expiration between ${s.dteMin} and ${s.dteMax} days`); continue; }
+      const ks = exp.strikes.filter((k) => live() ? k.call && k.put : true).sort((a, b) => a.strike - b.strike);
+      if (ks.length < 4) { skip('not enough strikes'); continue; }
+      const near = (x) => ks.reduce((b, k) => (Math.abs(k.strike - x) < Math.abs(b.strike - x) ? k : b), ks[0]);
+      const atm = near(S), target = s.shortCallAt === 'high3m' ? st.high3m : st.high52;
+      let up = near(target);
+      if (!(up.strike > atm.strike)) up = ks.find((k) => k.strike > atm.strike);
+      if (!up) { skip('no strike above the money for the short call'); continue; }
+      const iv = ivForExpiry(m, exp.date), T = yearsTo(exp.date), q = prices.get(sym) || {};
+      // every put strike 3-60% under the price: the scan keeps the one whose credit lands nearest the target share
+      const puts = ks.filter((k) => k.strike < S * 0.97 && k.strike > S * 0.4);
+      if (!puts.length) { skip('no put strikes below the price'); continue; }
+      for (const p of puts) {
+        rangeItems.push({ s, symbol: sym, expiry: exp.date, dte: exp.dte, S, prevClose: q.prevClose, iv, T, em: iv > 0 ? expectedMove(S, iv, T) : null, scr,
+          kill: st.atr ? S - (s.killAtr ?? 2) * st.atr : null,
+          legs: [{ type: 'C', strike: atm.strike, qty: 1, streamer: atm.callStreamer, symbol: atm.call }, { type: 'C', strike: up.strike, qty: -1, streamer: up.callStreamer, symbol: up.call },
+            { type: 'P', strike: p.strike, qty: -2, streamer: p.putStreamer, symbol: p.put }], fill: s.fill,
+          ivRank: m?.ivRank ?? null, earnings: m?.earnings || null, multiplier: ch.multiplier || 100, chainSource: ch.source });
+      }
+      continue;
+    }
     if (s.template === 'conversion' && s.strikeMode === 'conv') {
       // Every strike within ±convPct% of the price (at or below it when ITM only), with a put and a call,
       // in every expiration inside the DTE range (the Options Dashboard's conversion scanner)
@@ -248,6 +295,17 @@ export async function scan(strategies, symbolsFor, onProgress = () => {}) {
     if (better) best.set(key, i);
   }
   ideas = ideas.filter((i) => !(isRange(i.s) && i.s.listAll === false) || best.get(i.strategyId + '|' + i.symbol) === i);
+  // RSB: one idea per symbol, the put strike whose credit is nearest the target share of the max profit
+  // (at or under the 52-week low when "puts at support" is on); a passing one first
+  const rsbBest = new Map();
+  for (const i of ideas) {
+    if (i.s.template !== 'put_financed_call_spread' || i.s.strikeMode !== 'pfcs') continue;
+    const put = i.legs.find((l) => l.type === 'P');
+    if (i.s.putsAtSupport && i.scr && put.strike > i.scr.low52) i.fails.push(`puts ${put.strike} over the 52w low ${i.scr.low52.toFixed(2)}`);
+    const key = i.strategyId + '|' + i.symbol, cur = rsbBest.get(key), d = (x) => (x.share == null ? 9 : Math.abs(x.share - (x.s.creditShare ?? 0.2)));
+    if (!cur || (cur.fails.length > 0 && !i.fails.length) || (!!cur.fails.length === !!i.fails.length && d(i) < d(cur))) rsbBest.set(key, i);
+  }
+  ideas = ideas.filter((i) => !(i.s.template === 'put_financed_call_spread' && i.s.strikeMode === 'pfcs') || rsbBest.get(i.strategyId + '|' + i.symbol) === i);
   return { ideas, skipped };
 }
 
