@@ -218,6 +218,7 @@ function draw() {
   const vline = el('line', { x1: xFut(hT), x2: xFut(hT), y1: T, y2: B, stroke: C.accent, 'stroke-width': 1, 'stroke-dasharray': '3 3', opacity: 0.5 }, g);
   const guide = el('line', { x1: xNow, y1: y(S), x2: xFut(hT), y2: y(hS), stroke: C.text, 'stroke-width': 1, 'stroke-dasharray': '2 3', opacity: 0.5 }, g);
   const handle = el('circle', { cx: xFut(hT), cy: y(hS), r: 8, fill: C.panel, stroke: C.accent, 'stroke-width': 3, style: 'cursor:move' }, g);
+  // the P/L box stays put in the header's top right, so it never covers the chart
   const tip = $('#chart-tip');
   const fmtDay = (ms) => { const d = new Date(ms); return `${MON[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`; };
   const show = (p, ms) => {
@@ -236,9 +237,6 @@ function draw() {
       + `<br><b>${money(v)}</b>${atExp ? capped : ' <span class="muted">est.</span>'}`
       + (atExp ? '' : `<br><span class="muted">At expiration: ${money(vExp)}</span>`)
       + `<br><span class="muted small">${cur.pinned ? 'Pinned · drag the point, or click the chart to let it follow the mouse again' : 'Click to pin'}</span>`;
-    const wrapW = $('#chart-wrap').clientWidth;
-    tip.style.left = Math.max(0, Math.min(wrapW - 250, hx - 260)) + 'px';
-    tip.style.top = Math.max(0, Math.min(H - 80, y(p) - 30)) + 'px';
   };
   let dragging = false;
   const pt = (ev) => { const r = svg.getBoundingClientRect(); return { px: (ev.clientX - r.left) * (W / r.width), py: (ev.clientY - r.top) * (H / r.height) }; };

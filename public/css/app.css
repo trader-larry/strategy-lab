@@ -127,7 +127,9 @@ tr.clickable:hover td { background: var(--neut-bg); }
 .ch-stats b { display: block; font-size: 22px; font-weight: 600; } .ch-stats span { color: var(--muted); font-size: 12px; }
 #chart-wrap { position: relative; user-select: none; touch-action: none; }
 #chart-svg { display: block; width: 100%; }
-#chart-tip { position: absolute; pointer-events: none; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; font-size: 12px; box-shadow: var(--shadow); width: 230px; }
+#chart-headbox { position: relative; }
+#chart-tip { position: absolute; top: 4px; right: 36px; pointer-events: none; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; font-size: 12px; box-shadow: var(--shadow); width: 290px; }
+@media (max-width: 900px) { #chart-tip { position: static; margin-top: 8px; width: auto; } }
 #chart-tip.win b:last-of-type { color: var(--up); } #chart-tip.lose b:last-of-type { color: var(--down); }
 #chart-foot { margin-top: 6px; }
 .q-ext { font-size: 15px; color: var(--muted); margin: 2px 0 4px; } .q-ext b { color: var(--text); font-weight: 600; }
