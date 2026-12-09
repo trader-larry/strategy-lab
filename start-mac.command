@@ -4,7 +4,8 @@ command -v node >/dev/null || { echo "Node.js is not installed. Get the LTS vers
 # Open Strategy Lab in their own app window (no tabs or address bar). Chrome and Edge remember the
 # size and position of that window for next time. Set APPWINDOW=0 to open a normal browser tab instead.
 APPWINDOW=1
-URL=http://localhost:8790
+# /index.html: Chrome remembers app-window position by host and path, not port, so this keeps it apart from Desktop Charts.
+URL=http://localhost:8790/index.html
 open_charts() {
   if [ "$APPWINDOW" = 1 ]; then
     for app in "Google Chrome" "Microsoft Edge"; do
