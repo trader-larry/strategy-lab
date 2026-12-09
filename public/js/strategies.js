@@ -143,6 +143,13 @@ export function buildLegs(templateId, exp, S, em, { emMult = 1, wing = 1, strike
   return { legs };
 }
 
+// A conversion (+stock +put -call, same strike) locks its result at expiration whatever the price does.
+export const isLocked = (it) => it?.template === 'conversion';
+// Breakevens to show: none for a locked trade (older saved conversions stored the net cost here)
+export const shownBreakevens = (it) => (isLocked(it) ? [] : it.breakevens || []);
+// "2.10 credit", "3.40 debit", or "net cost 298.88" for a locked trade
+export const priceText = (it, fmt = (v) => v.toFixed(2)) => (isLocked(it) ? `net cost ${fmt(it.net)}` : it.net < 0 ? `${fmt(-it.net)} credit` : `${fmt(it.net)} debit`);
+
 // Fill price for one leg: mid (default) or natural (pay the ask, receive the bid)
 export function legPrice(leg, q, fill) {
   if (!q) return NaN;
@@ -182,7 +189,8 @@ export function evaluate(s, ctx) {
     if (K && d > 0 && net > 0) {
       const c = conversionMath({ K, D: net, d, div, fees: s.fees || 0, funding: s.funding, marginRate: s.marginRate || 0, rf: s.rf || 0 });
       Object.assign(idea, { conv: { ...c, div }, rr: c.ror / 100, annual: c.ann / 100, maxGain: c.profit, maxLoss: c.profit < 0 ? -c.profit : 0, pop: c.profit > 0 ? 1 : 0,
-        breakevens: [net] });
+        breakevens: [] });   // the profit is locked at any price, so there is no breakeven (net is just the cost per share)
+      delete idea.protection; delete idea.extrinsic; delete idea.ifCalled;   // buy-write measures; the put already protects the stock
       const call = legs.find((l) => l.type === 'C');
       if (div > 0 && call) idea.earlyRisk = call.price - Math.max(0, S - K) < div;   // the call's time value is under the dividend
     } else { idea.conv = null; idea.rr = null; idea.annual = null; }
