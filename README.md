@@ -3,6 +3,9 @@
 Options **trade idea generation** and **paper tracking**. Strategy Lab never places or tracks real trades;
 it reads market data only.
 
+> **Not financial advice.** Strategy Lab is a personal research tool. Its ideas, prices and probabilities
+> can be wrong or out of date. Check everything yourself before you trade. Use at your own risk.
+
 - **Quick Ideas**: pick a symbol, an expiration and Bullish / Neutral / Bearish. Strategy Lab picks strikes
   from the expected move for that expiration and shows each trade's max loss, max gain, PoP, breakeven and
   price.
@@ -49,11 +52,12 @@ You need **Node.js 18 or newer** ([nodejs.org](https://nodejs.org), the LTS vers
 - Mac: right-click `start-mac.command` → Open (first time), then double-click
 - Anything: `node server.js`, then open http://localhost:8790
 
-Desktop Charts uses port 8787, so both apps can run at the same time.
+It runs on port 8790 and listens on this computer only (127.0.0.1).
 
 ## Data
 
-Add your tastytrade login under **Settings** (the same Client Secret and Refresh Token as Desktop Charts).
+Add your tastytrade login under **Settings** (a tastytrade OAuth Client Secret and Refresh Token,
+created under tastytrade's API access / OAuth applications settings).
 It is saved only in `config.json` next to the app and used only to read market data:
 
 | | With tastytrade | Without a login |
@@ -79,6 +83,10 @@ if you care about your idea history.
 - **Max loss / max gain** per contract (×100), held to expiration. Long calls and straddles show "Uncapped".
 - **PoP**: probability the underlying finishes where the trade makes money at expiration, lognormal with the
   expiration's IV (no drift). The same breakevens drive both.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
 
 ## Code
 

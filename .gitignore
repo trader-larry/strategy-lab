@@ -3,3 +3,8 @@ data/
 node_modules/
 *.log
 .DS_Store
+.env
+.env.*
+Thumbs.db
+.vscode/
+.idea/
