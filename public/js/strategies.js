@@ -61,7 +61,7 @@ export const BUY_WRITE_RULES = { strikeMode: 'itm', itmMin: 10, itmMax: 30, dteM
   minOI: 50, minVol: 5, minAnnual: 0.12, minProtection: null, earnings: 'any', listAll: true };
 export function defaultBuyWrite() {
   return newStrategy({ id: 'sdef5', name: 'DITM Buy-Write', template: 'buy_write', emMult: 1.5, ...BUY_WRITE_RULES,
-    notes: 'Buy 100 shares, sell a deep in-the-money call. Same rules as the Options Dashboard buy-write scanner.' });
+    notes: 'Buy 100 shares, sell a deep in-the-money call. Calls 10-30% in the money, 20-60 DTE, return/yr >= 12%.' });
 }
 
 // The Options Dashboard's cash-secured put scanner settings: every put 10-30% out of the money, 20-60 DTE,
@@ -70,7 +70,7 @@ export const SHORT_PUT_RULES = { strikeMode: 'otm', otmMin: 10, otmMax: 30, dteM
   minOI: 50, minVol: 5, maxDelta: 0.5, minAnnual: 0.12, earnings: 'any', listAll: true };
 export function defaultShortPut() {
   return newStrategy({ id: 'sdef6', name: 'Cash-Secured Put', template: 'short_put', ...SHORT_PUT_RULES,
-    notes: 'Sell one put below the price, cash secured. Same rules as the Options Dashboard cash-secured put scanner.' });
+    notes: 'Sell one put below the price, cash secured. Puts 10-30% out of the money, 20-60 DTE, |delta| <= 0.50, return/yr >= 12%.' });
 }
 
 // The Options Dashboard's conversion scanner settings: every strike within 15% of the price (in the money only),
@@ -80,7 +80,7 @@ export const CONVERSION_RULES = { strikeMode: 'conv', convPct: 15, itmOnly: true
   funding: 'cash', rf: 3.7, marginRate: 8, fees: 2, minOI: 10, minAnnual: 0.12, minExcess: 0, inclDiv: true, earnings: 'any', listAll: true };
 export function defaultConversion() {
   return newStrategy({ id: 'sdef7', name: 'Conversion', template: 'conversion', ...CONVERSION_RULES,
-    notes: 'Long 100 shares + long put + short call at the same strike: a locked-in return. Same rules as the Options Dashboard conversion scanner.' });
+    notes: 'Long 100 shares + long put + short call at the same strike: a locked-in return. Strikes within 15% (in the money), 7-60 DTE, return/yr >= 12% and above the risk-free rate.' });
 }
 
 // RSB (Ratio Super Bull) starter rules. The screen: 3-30% off the 52-week high, up over the last 5 days, within
