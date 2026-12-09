@@ -10,6 +10,9 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const dayOf = (ms) => { const d = new Date(ms); return `${MON[d.getMonth()]} ${d.getDate()}`; };
 const dayStr = (date) => { const [, m, d] = date.split('-').map(Number); return `${MON[m - 1]} ${d}`; };
+const dayYear = (date) => { const [y, m, d] = date.split('-').map(Number); return `${MON[m - 1]} ${d}, ${y}`; };
+// the axis label carries the year only when it isn't this year
+const dayAxis = (date) => (Number(date.slice(0, 4)) === new Date().getFullYear() ? dayStr(date) : `${dayStr(date)} '${date.slice(2, 4)}`);
 const money = (v) => { const r = Math.round(v); return (r < 0 ? '-' : r > 0 ? '+' : '') + '$' + Math.abs(r).toLocaleString(); };
 const barsCache = new Map();
 
@@ -71,9 +74,9 @@ function renderHead() {
   const last = tr?.marks?.[tr.marks.length - 1];
   const pnl = tr?.status === 'closed' ? tr.result?.pnl : last?.pnl;
   $('#chart-head').innerHTML = `
-    <div class="ch-title"><b>${esc(it.symbol)}</b> <span>${esc(it.strategyName || t.name)}</span> <span class="tag ${t.dir}">${esc(t.name)}</span>
+    <div class="ch-title"><b>${esc(it.symbol)}</b> <b class="ch-px" title="${last?.S ? 'Price at the last mark' : 'Price when the idea was built'}">$${(last?.S ?? it.S).toFixed(2)}</b> <span>${esc(it.strategyName || t.name)}</span> <span class="tag ${t.dir}">${esc(t.name)}</span>
       ${it.priceSource ? `<span class="tag ${it.priceSource}">${esc(it.priceSource)}</span>` : ''}</div>
-    <div class="ch-legs">${esc(legsText(it.legs))} · ${dayStr(it.expiry)} · ${price} · breakeven ${be}</div>
+    <div class="ch-legs">${esc(legsText(it.legs))} · ${dayYear(it.expiry)} · ${price} · breakeven ${be}</div>
     <div class="ch-stats">
       <div><b class="down">${it.maxLoss == null ? 'Uncapped' : '$' + Math.round(it.maxLoss).toLocaleString()}</b><span>Max loss</span></div>
       <div><b class="up">${it.maxGain == null ? 'Uncapped' : '$' + Math.round(it.maxGain).toLocaleString()}</b><span>Max gain</span></div>
@@ -180,7 +183,7 @@ function draw() {
   // today + expiry labels, earnings
   el('line', { x1: xNow, x2: xNow, y1: T, y2: B, stroke: C.border, 'stroke-dasharray': '4 4' }, svg);
   text(svg, xNow, H - 10, 'Today', { 'font-size': 11, fill: C.muted, 'text-anchor': 'middle' });
-  text(svg, xEnd, H - 10, dayStr(it.expiry), { 'font-size': 11, fill: C.text, 'font-weight': 600, 'text-anchor': 'end' });
+  text(svg, xEnd, H - 10, dayAxis(it.expiry), { 'font-size': 11, fill: C.text, 'font-weight': 600, 'text-anchor': 'end' });
   const ed = it.earnings?.date;
   if (ed) {
     const ms = expiryTime(ed);
@@ -210,7 +213,7 @@ function draw() {
     const capped = it.maxGain != null && Math.abs(v - it.maxGain) < 0.5 ? ' (max gain)' : it.maxLoss != null && Math.abs(v + it.maxLoss) < 0.5 ? ' (max loss)' : '';
     tip.classList.remove('hidden');
     tip.className = v >= 0 ? 'win' : 'lose';
-    tip.innerHTML = `${esc(it.symbol)} at <b>$${p.toFixed(2)}</b> on ${dayStr(it.expiry)} (${((p / S - 1) * 100).toFixed(1)}%)<br><b>${money(v)}</b>${capped}`;
+    tip.innerHTML = `${esc(it.symbol)} at <b>$${p.toFixed(2)}</b> on ${dayYear(it.expiry)} (${((p / S - 1) * 100).toFixed(1)}%)<br><b>${money(v)}</b>${capped}`;
     const wrapW = $('#chart-wrap').clientWidth;
     tip.style.left = Math.min(wrapW - 230, xEnd - 240) + 'px';
     tip.style.top = Math.max(0, Math.min(H - 60, y(p) - 26)) + 'px';
