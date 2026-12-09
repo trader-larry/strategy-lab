@@ -13,7 +13,12 @@ it reads market data only.
 - **Short Put (Cash-Secured Put)**: sell one put below the price. The starter strategy uses the Options Dashboard
   cash-secured put scanner's rules: every put 10-30% out of the money, 20-60 DTE, mid price, OI >= 50, volume >= 5,
   |delta| <= 0.50, return/yr >= 12%, best return/yr first. ROR = premium / (strike - premium).
-- **Calculator**: the Buy-Write calculator from the Options Dashboard (same formulas): load a ticker, pick an expiration
+- **Conversion**: long 100 shares + long put + short call at the same strike, a locked-in return. The starter strategy
+  uses the Options Dashboard conversion scanner's rules: every strike within 15% of the price (ITM only), 7-60 DTE,
+  mid price, cash funded, $2 fees, OI >= 10 on both options, return/yr >= 12% and above the risk-free rate (3.7%),
+  dividends counted when the ex-date is before expiration (EA flags early assignment risk). Margin funding,
+  risk-free and margin rates are editable on the Strategies tab.
+- **Calculator**: the Buy-Write and Conversion calculators from the Options Dashboard (same formulas): load a ticker, pick an expiration
   and strike (or type the numbers from your order ticket) to see return if called, annualized, downside protection, the
   target net debit, a put comparison and, with an entry date, what closing early earns. "Track idea" adds it to the Idea Tracker.
 - **Strategies**: saved sets of criteria: the trade (call, call spread, bull put spread, put, put spread,

@@ -19,10 +19,13 @@ export const TEMPLATES = {
   buy_write:        { name: 'DITM Buy-Write', dir: 'bullish', legs: [['+', 'S', 'stock'], ['-', 'C', 'dn']], quickEmMult: 1.5 },
   // Sell one put below the price (cash-secured): keep the premium if the stock stays above the strike
   short_put:        { name: 'Short Put', dir: 'bullish', legs: [['-', 'P', 'dn']] },
+  // Long 100 shares + long put + short call, same strike and expiration: worth exactly the strike at expiration,
+  // so the profit is locked in at entry (strike - net debit, plus any dividend)
+  conversion:       { name: 'Conversion', dir: 'neutral', legs: [['+', 'S', 'stock'], ['+', 'P', 'atm'], ['-', 'C', 'atm']] },
 };
 // Templates whose scan can list every strike in a % range across every expiration in the DTE range
 // (the Options Dashboard scanners): buy-write = calls % in the money, short put = puts % out of the money.
-export const RANGE_MODE = { buy_write: 'itm', short_put: 'otm' };
+export const RANGE_MODE = { buy_write: 'itm', short_put: 'otm', conversion: 'conv' };
 export const QUICK = { bullish: ['long_call', 'call_debit_spread', 'bull_put_spread', 'short_put', 'buy_write'], neutral: ['iron_condor', 'iron_fly'], bearish: ['long_put', 'put_debit_spread', 'bear_call_spread'] };
 
 export function newStrategy(over = {}) {
@@ -44,6 +47,7 @@ export function defaultStrategies() {
     newStrategy({ id: 'sdef4', name: 'Call spread to the upper edge', template: 'call_debit_spread', dteMin: 20, dteMax: 45, dteTarget: 30, minRR: 1.2, ivRankMax: 0.5 }),
     defaultBuyWrite(),
     defaultShortPut(),
+    defaultConversion(),
   ];
 }
 
@@ -63,6 +67,30 @@ export const SHORT_PUT_RULES = { strikeMode: 'otm', otmMin: 10, otmMax: 30, dteM
 export function defaultShortPut() {
   return newStrategy({ id: 'sdef6', name: 'Cash-Secured Put', template: 'short_put', ...SHORT_PUT_RULES,
     notes: 'Sell one put below the price, cash secured. Same rules as the Options Dashboard cash-secured put scanner.' });
+}
+
+// The Options Dashboard's conversion scanner settings: every strike within 15% of the price (in the money only),
+// 7-60 DTE, mid price, cash funded, $2 fees per conversion, OI >= 10 on both options, return/yr >= 12%,
+// at or above the risk-free rate (3.7%), dividends counted when the ex-date is before expiration.
+export const CONVERSION_RULES = { strikeMode: 'conv', convPct: 15, itmOnly: true, dteMin: 7, dteMax: 60, dteTarget: 30, fill: 'mid',
+  funding: 'cash', rf: 3.7, marginRate: 8, fees: 2, minOI: 10, minAnnual: 0.12, minExcess: 0, inclDiv: true, earnings: 'any', listAll: true };
+export function defaultConversion() {
+  return newStrategy({ id: 'sdef7', name: 'Conversion', template: 'conversion', ...CONVERSION_RULES,
+    notes: 'Long 100 shares + long put + short call at the same strike: a locked-in return. Same rules as the Options Dashboard conversion scanner.' });
+}
+
+// Conversion math, per contract (100 shares), the dashboard's formulas. D = net debit per share (stock + put - call).
+export function conversionMath({ K, D, d, div = 0, fees = 0, funding = 'cash', marginRate = 0, rf = 0 }) {
+  const gross = (K - D + div) * 100 - fees;
+  const cost = D * 100;
+  const bp = cost * 0.5, interest = (cost - bp) * marginRate / 100 * d / 360;   // Reg T ~50% borrowed, 360-day year
+  const annCash = gross / cost * 365 / d * 100;
+  const annBp = (gross - interest) / bp * 365 / d * 100;
+  const margin = funding === 'margin';
+  const profit = margin ? gross - interest : gross;
+  const ror = profit / (margin ? bp : cost) * 100;
+  const ann = margin ? annBp : annCash;
+  return { gross, cost, bp, interest, annCash, annBp, profit, ror, ann, excess: ann - rf };
 }
 
 // Pick the expiration with DTE in [min, max] closest to target.
@@ -133,7 +161,20 @@ export function evaluate(s, ctx) {
     idea.protection = (S - be) / S;                            // how far the stock can fall before a loss
     idea.extrinsic = put.price - Math.max(0, put.strike - S);  // time value of the short put
   }
+  if (s.template === 'conversion' && legs.length === 3) {
+    const put = legs.find((l) => l.type === 'P'), K = put?.strike, d = ctx.dte;
+    const div = s.inclDiv === false ? 0 : (ctx.div || 0);
+    if (K && d > 0 && net > 0) {
+      const c = conversionMath({ K, D: net, d, div, fees: s.fees || 0, funding: s.funding, marginRate: s.marginRate || 0, rf: s.rf || 0 });
+      Object.assign(idea, { conv: { ...c, div }, rr: c.ror / 100, annual: c.ann / 100, maxGain: c.profit, maxLoss: c.profit < 0 ? -c.profit : 0, pop: c.profit > 0 ? 1 : 0,
+        breakevens: [net] });
+      const call = legs.find((l) => l.type === 'C');
+      if (div > 0 && call) idea.earlyRisk = call.price - Math.max(0, S - K) < div;   // the call's time value is under the dividend
+    } else { idea.conv = null; idea.rr = null; idea.annual = null; }
+  }
   const fails = [];
+  if (s.template === 'conversion' && s.minExcess != null && s.minExcess !== '' && !(idea.conv?.excess >= s.minExcess))
+    fails.push(`vs risk-free ${idea.conv ? idea.conv.excess.toFixed(2) : '-'} < ${s.minExcess} pts`);
   const ivr = ctx.ivRank;
   if (s.ivRankMin != null && !(ivr >= s.ivRankMin)) fails.push(ivr == null ? 'no IV rank' : `IV rank ${(ivr * 100).toFixed(0)} < ${(s.ivRankMin * 100).toFixed(0)}`);
   if (s.ivRankMax != null && !(ivr <= s.ivRankMax)) fails.push(ivr == null ? 'no IV rank' : `IV rank ${(ivr * 100).toFixed(0)} > ${(s.ivRankMax * 100).toFixed(0)}`);

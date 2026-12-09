@@ -163,9 +163,9 @@ th[data-sort="desc"]::after { content: ' ▼'; font-size: 9px; }
 .crow input[type=number] { width: 120px; } .crow input[type=date] { width: 155px; }
 .crow label input, .crow label select { color: var(--text); }
 .linked { font-size: 10px; color: var(--muted); }
-#f-prem.held, #f-debit.held { color: var(--accent); }
-#f-prem.held::after, #f-debit.held::after { content: ' · held'; font-size: 10px; }
-#f-prem.held input, #f-debit.held input { border-color: var(--accent); }
+#f-prem.held, #f-debit.held, #cv-f-debit.held { color: var(--accent); }
+#f-prem.held::after, #f-debit.held::after, #cv-f-debit.held::after { content: ' · held'; font-size: 10px; }
+#f-prem.held input, #f-debit.held input, #cv-f-debit.held input { border-color: var(--accent); }
 .calc-grid .hint { font-size: 12px; color: var(--muted); margin: 4px 0 10px; line-height: 1.5; }
 .calc-grid .hint b { color: var(--text); }
 .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
@@ -195,3 +195,4 @@ th[data-sort="desc"]::after { content: ' ▼'; font-size: 9px; }
 .st:not(.collapsed) .st-sum { display: none; }
 .st.collapsed > :not(.st-head):not(.st-sum) { display: none !important; }
 .st.collapsed { align-self: start; }
+.tag.ea { background: rgba(232,163,23,.18); color: var(--warn); font-size: 10px; }

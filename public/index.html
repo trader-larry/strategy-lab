@@ -97,7 +97,7 @@
   <!-- Tracker -->
   <!-- Calculator -->
   <section id="tab-calc" class="tab hidden">
-    <div class="calc-tabs"><button class="on" data-calc="bw">Buy-Write</button></div>
+    <div class="calc-tabs" id="calc-tabs"><button class="on" data-calc="bw">Buy-Write</button><button data-calc="conv">Conversion</button></div>
     <div class="calc-grid" id="calc-bw">
       <div>
         <div class="card">
@@ -223,6 +223,96 @@
             <b>Close early</b>: annualized if closed = (close − cost basis) ÷ cost basis × 365 ÷ days held; annualized on what's left = (strike − close) ÷ close × 365 ÷ days remaining<br>
             <b>DTE</b> = days to 4:00 pm on expiration, rounded; with an <b>Entry date</b>, days from entry to expiration (days held)<br>
             Same formulas as the DITM Buy-Write scan, so with fees at 0 the numbers line up with the Scanner.
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="calc-grid hidden" id="calc-conv">
+      <div>
+        <div class="card">
+          <h4>Load from market <span id="cv-status" class="muted small"></span></h4>
+          <div class="crow">
+            <label>Ticker<input type="text" id="cv-ticker" placeholder="AAPL" style="width:90px;text-transform:uppercase" spellcheck="false"></label>
+            <label>&nbsp;<button id="cv-load" class="primary">Load</button></label>
+            <label>Expiration<select id="cv-exp" style="width:150px" disabled><option value="">—</option></select></label>
+            <label>Strike<select id="cv-strike-sel" style="width:110px" disabled><option value="">—</option></select></label>
+          </div>
+          <div class="chips" id="cv-quote-chips"></div>
+          <div class="hint">Optional. Loading fills the three legs at mid, plus the dividend if the ex-date falls before expiration. Then type over any number to match your fills.</div>
+        </div>
+        <div class="card">
+          <h4>Trade <span class="linked" style="text-transform:none;letter-spacing:0">long 100 shares + long put + short call, same strike &amp; expiration</span></h4>
+          <div class="crow">
+            <label>Stock price<input type="number" id="cv-stock" step="0.01" min="0"></label>
+            <label>Strike<input type="number" id="cv-strike" step="0.5" min="0"></label>
+          </div>
+          <div class="crow">
+            <label>Put paid<input type="number" id="cv-put" step="0.01" min="0"></label>
+            <label>Call received<input type="number" id="cv-call" step="0.01" min="0"></label>
+            <label id="cv-f-debit">Net debit<input type="number" id="cv-debit" step="0.01" min="0"></label>
+          </div>
+          <div class="hint">Per share. Net debit = stock + put − call. Typing the legs fills it in, or type the order ticket's net debit directly and it is <b>held</b>.</div>
+          <div class="crow">
+            <label>Expiration<input type="date" id="cv-expdate"></label>
+            <label>DTE<input type="number" id="cv-dte" step="1" min="1"></label>
+            <label title="Dividend per share you collect if the ex-dividend date is before expiration. 0 if none.">Dividend $/sh<input type="number" id="cv-div" step="0.01" min="0" value="0"></label>
+          </div>
+          <div class="crow">
+            <label>Contracts<input type="number" id="cv-qty" step="1" min="1" value="1"></label>
+            <label title="Fees per conversion (1 contract = 100 shares): option commissions to open plus any exercise/assignment fee at expiry. Same as the scan's fees.">Fees $ / contract<input type="number" id="cv-fees" step="0.5" min="0" value="2"></label>
+            <label title="Cash: you pay the full net debit. Margin: ~50% of the debit is yours (Reg T estimate), the rest borrowed at your margin rate.">Funding<select id="cv-funding" style="width:120px"><option value="cash">Cash</option><option value="margin">Margin</option></select></label>
+          </div>
+          <div class="crow">
+            <label title="Your hurdle: money market / T-bill yield">Risk-Free %<input type="number" id="cv-rf" step="0.1" min="0" value="3.7"></label>
+            <label title="Only used when Funding = Margin">Margin %<input type="number" id="cv-mrate" step="0.25" min="0" value="8"></label>
+            <label>Target Ann%<input type="number" id="cv-target" step="0.5" min="0" value="12"></label>
+          </div>
+          <button id="cv-reset" class="small ghost">Reset</button>
+        </div>
+      </div>
+      <div>
+        <div class="card">
+          <h4>Results <button id="cv-track" class="small primary" disabled title="Add this conversion to the Idea Tracker">Track idea</button></h4>
+          <div id="cv-empty" class="muted" style="padding:30px 0;text-align:center">Enter stock price, strike, the put and call prices (or net debit) and DTE.</div>
+          <div id="cv-res" class="hidden">
+            <div class="hero">
+              <div><div class="lbl" id="cv-ann-l">Annualized (cash)</div><div class="big" id="cv-r-ann">—</div></div>
+              <div><div class="lbl">Locked P/L</div><div class="mid" id="cv-r-pl">—</div></div>
+              <div><div class="lbl">vs Risk-Free</div><div class="mid" id="cv-r-rf">—</div></div>
+              <span class="verdict" id="cv-r-verdict"></span>
+            </div>
+            <div class="kv">
+              <div><span>Net debit / share</span><b id="cv-r-debit">—</b></div>
+              <div><span title="Strike plus any dividend collected">Worth at expiration (incl. div)</span><b id="cv-r-worth">—</b></div>
+              <div><span>Profit / share (after fees)</span><b id="cv-r-psh">—</b></div>
+              <div><span>Return for the period</span><b id="cv-r-ror">—</b></div>
+              <div><span>Ann% on cash</span><b id="cv-r-anncash">—</b></div>
+              <div><span>Ann% on buying power</span><b id="cv-r-annbp">—</b></div>
+              <div><span id="cv-r-cap-l">Capital required</span><b id="cv-r-cap">—</b></div>
+              <div><span>Margin interest</span><b id="cv-r-int">—</b></div>
+              <div><span>Dividend included</span><b id="cv-r-div">—</b></div>
+              <div><span>Fees</span><b id="cv-r-fees">—</b></div>
+              <div><span>Days to expiration</span><b id="cv-r-dte">—</b></div>
+              <div><span>Shares</span><b id="cv-r-shares">—</b></div>
+            </div>
+            <div class="sub-h">Max net debit you can pay</div>
+            <div class="kv">
+              <div><span>For <span id="cv-tgt-l">12</span>% annualized</span><b id="cv-r-max-tgt">—</b></div>
+              <div><span>To beat risk-free (<span id="cv-rf-l">3.7</span>%)</span><b id="cv-r-max-rf">—</b></div>
+            </div>
+            <div class="hint" id="cv-r-note"></div>
+            <div class="hint warn" id="cv-r-warn"></div>
+          </div>
+        </div>
+        <div class="card">
+          <h4>How it's calculated</h4>
+          <div class="formulas">
+            <b>Net debit</b> = stock + put − call (per share)<br>
+            <b>Locked P/L</b> = (strike − net debit + dividend) × 100 − fees, per contract<br>
+            <b>Ann% cash</b> = P/L ÷ (net debit × 100) × 365 ÷ DTE<br>
+            <b>Ann% BP</b> = (P/L − margin interest) ÷ (50% of debit) × 365 ÷ DTE, interest on the borrowed half over a 360-day year<br>
+            <b>Early assignment risk</b> when the call's time value is less than the dividend<br>
+            Same formulas as the Conversion scan, so the numbers line up with the Scanner.
           </div>
         </div>
       </div>

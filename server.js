@@ -407,6 +407,14 @@ function dataSource() { return String(loadConfig().dataSource || 'free').toLower
 // ivRank / ivPercentile / iv are fractions (0.35 = 35%). Free data has no IV rank (null).
 function frac(v) { const n = Number(v); if (!isFinite(n)) return null; return n > 1.5 ? n / 100 : n; }
 
+// Next dividend: the announced ex-date if it's still ahead, else tastytrade's projected next date (the dashboard's rule)
+function divOf(it, today) {
+  const ex = it['dividend-ex-date'], nx = it['dividend-next-date'];
+  const amount = Number(it['dividend-rate-per-share']) || (Number(it['annual-dividend-per-share']) || 0) / 4 || 0;
+  if (ex && ex >= today) return { exDate: ex, estimated: false, amount };
+  if (nx && nx >= today) return { exDate: nx, estimated: true, amount };
+  return null;
+}
 async function ttMetrics(symbols) {
   const out = {};
   for (let i = 0; i < symbols.length; i += 50) {
@@ -431,6 +439,7 @@ async function ttMetrics(symbols) {
         expirations: [...byDate].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([date, iv]) => ({ date, iv })),
         terms: ivx > 0 ? [{ days: 30, iv: ivx }] : [],
         earnings: erDate && erDate >= today ? { date: erDate, when: er['time-of-day'] || null, estimated: !!er.estimated } : null,
+        dividend: divOf(it, today),
       };
     }
   }

@@ -2,6 +2,7 @@
 // Same formulas; market data comes from Strategy Lab's own data layer (tastytrade when logged in, else a model price).
 import * as data from './data.js';
 import { bsPrice, yearsTo, ivForExpiry, analyze } from './math.js';
+import { conversionMath } from './strategies.js';
 
 const $ = (id) => document.getElementById(id);
 const num = (id) => { const v = parseFloat($(id).value); return isNaN(v) ? null : v; };
@@ -287,8 +288,214 @@ function reset() {
   setHeld('prem'); entryChanged();
 }
 
+// =================== Conversion calculator (the dashboard's, same math as the Conversion scan) ===================
+const CV_LS = 'sl-calc-conv';
+let cvHeld = 'legs';    // 'legs' = net debit from stock / put / call, 'debit' = typed directly
+let cvChain = null, cvMetrics = null, cvDiv = { amt: 0, ex: null, est: false }, cvLoaded = null, cvResult = null;
+
+function cvSetHeld(w) { cvHeld = w; $('cv-f-debit').classList.toggle('held', w === 'debit'); }
+function cvSync() {
+  if (cvHeld !== 'legs') return;
+  const s = num('cv-stock'), p = num('cv-put'), c = num('cv-call');
+  if (s != null && p != null && c != null) $('cv-debit').value = (s + p - c).toFixed(2);
+}
+function cvCalc() {
+  cvSave();
+  const K = num('cv-strike'), D = num('cv-debit'), d = num('cv-dte');
+  const div = num('cv-div') || 0, qty = Math.max(1, Math.round(num('cv-qty') || 1));
+  const fees = num('cv-fees') || 0, rf = num('cv-rf') || 0, mr = num('cv-mrate') || 0, tgt = num('cv-target') || 0;
+  const margin = $('cv-funding').value === 'margin';
+  $('cv-tgt-l').textContent = tgt; $('cv-rf-l').textContent = rf;
+  if (K == null || D == null || d == null || K <= 0 || D <= 0 || d <= 0) {
+    show('cv-res', false); show('cv-empty', true); cvResult = null; $('cv-track').disabled = true; return;
+  }
+  show('cv-res', true); show('cv-empty', false);
+  const c = conversionMath({ K, D, d, div, fees, funding: margin ? 'margin' : 'cash', marginRate: mr, rf });
+  const { cost, bp, interest, annCash, annBp, profit, ror, ann, excess } = c;
+  cvResult = { K, D, d, ror, ann, tgt, div, fees, qty, c };
+  $('cv-track').disabled = !isFinite(ann);
+
+  $('cv-ann-l').textContent = margin ? 'Annualized (margin, on BP)' : 'Annualized (cash)';
+  $('cv-r-ann').textContent = pct(ann); cls('cv-r-ann', 'big ' + (ann >= tgt ? 'up' : excess > 0 ? 'warn' : 'down'));
+  $('cv-r-pl').textContent = usd(profit * qty); cls('cv-r-pl', 'mid ' + (profit < 0 ? 'down' : ''));
+  $('cv-r-rf').textContent = (excess >= 0 ? '+' : '−') + f2(Math.abs(excess)) + ' pts'; cls('cv-r-rf', 'mid ' + (excess > 0 ? 'up' : 'down'));
+  const v = $('cv-r-verdict');
+  if (tgt > 0) { v.className = 'verdict ' + (ann >= tgt ? 'ok' : 'no'); v.textContent = ann >= tgt ? `✓ meets ${tgt}% target` : `✗ below ${tgt}% target`; }
+  else v.className = 'verdict hidden';
+
+  $('cv-r-debit').textContent = '$' + f2(D);
+  $('cv-r-worth').textContent = '$' + f2(K + div);
+  $('cv-r-psh').textContent = (profit < 0 ? '−$' : '$') + f2(Math.abs(profit / 100)); cls('cv-r-psh', profit < 0 ? 'down' : '');
+  $('cv-r-ror').textContent = pct(ror);
+  $('cv-r-anncash').textContent = pct(annCash);
+  $('cv-r-annbp').textContent = pct(annBp);
+  $('cv-r-cap-l').textContent = margin ? 'Buying power used (≈50%)' : 'Capital required';
+  $('cv-r-cap').textContent = usd((margin ? bp : cost) * qty);
+  $('cv-r-int').textContent = margin ? usd(interest * qty) : '— (cash)';
+  $('cv-r-div').textContent = div ? usd(div * 100 * qty) : '—';
+  $('cv-r-fees').textContent = usd(fees * qty);
+  $('cv-r-dte').textContent = Math.round(d);
+  $('cv-r-shares').textContent = (qty * 100).toLocaleString();
+
+  // Highest net debit that still earns rate r (annual %), per the Funding setting
+  const maxDebit = (r) => (margin
+    ? ((K + div) * 100 - fees) / (100 + 50 * mr / 100 * d / 360 + 50 * r / 100 * d / 365)
+    : ((K + div) * 100 - fees) / (100 + 100 * r / 100 * d / 365));
+  const mt = maxDebit(tgt), mrf = maxDebit(rf);
+  $('cv-r-max-tgt').textContent = '$' + f2(mt);
+  $('cv-r-max-rf').textContent = '$' + f2(mrf);
+  const room = mt - D;
+  $('cv-r-note').innerHTML = tgt <= 0 ? '' : Math.abs(room) < 0.005 ? 'Right at the target.'
+    : room > 0 ? `Your net debit is <b>$${f2(room)}</b> under the max for ${tgt}%.`
+      : `Your net debit is <b>$${f2(-room)}</b> over the max. A limit of <b>$${f2(mt)}</b> or lower gets you to ${tgt}%.`;
+  const w = [];
+  if (profit <= 0) w.push('⚠ No locked profit at this net debit: you pay more than the position is worth at expiration.');
+  const st = num('cv-stock'), call = num('cv-call');
+  if (div > 0 && st != null && call != null) {
+    const callExt = call - Math.max(0, st - K);
+    if (callExt < div) w.push(`⚠ Early assignment risk: the call's time value ($${f2(callExt)}) is less than the dividend ($${f2(div)}). The call may be exercised the day before the ex-date and you'd miss the dividend.`);
+  }
+  if (cvDiv.ex && div > 0) w.push(`Dividend ex-date ${cvDiv.ex}${cvDiv.est ? ' (projected)' : ''}.`);
+  $('cv-r-warn').innerHTML = w.join('<br>');
+}
+function cvStatus(msg, err) { const s = $('cv-status'); s.textContent = msg || ''; s.style.color = err ? 'var(--down)' : ''; }
+// the dividend counts only if the ex-date falls before expiration (you hold the shares on it)
+function cvApplyDiv() {
+  const exp = $('cv-expdate').value;
+  if (!cvDiv.ex || !exp) return;
+  $('cv-div').value = cvDiv.ex < exp && cvDiv.amt ? cvDiv.amt.toFixed(2) : '0';
+}
+async function cvLoadTicker() {
+  const t = $('cv-ticker').value.trim().toUpperCase();
+  if (!t) { cvStatus('enter a ticker', true); return; }
+  $('cv-ticker').value = t;
+  cvStatus('loading…'); $('cv-quote-chips').innerHTML = '';
+  try {
+    const q = (await data.underlyingPrices([t])).get(t);
+    const S = q?.bid > 0 && q?.ask > 0 ? (q.bid + q.ask) / 2 : q?.last;
+    if (!S) throw new Error('no quote');
+    $('cv-stock').value = S.toFixed(2);
+    [cvChain, cvMetrics] = await Promise.all([data.getChain(t), data.getMetrics([t]).then((m) => m?.[t] || null).catch(() => null)]);
+    const dv = cvMetrics?.dividend;
+    cvDiv = dv ? { amt: dv.amount || 0, ex: dv.exDate, est: !!dv.estimated } : { amt: 0, ex: null, est: false };
+    cvLoaded = { ticker: t, S };
+    const exps = (cvChain?.expirations || []).filter((e) => dteOf(e.date) > 0);
+    $('cv-exp').innerHTML = '<option value="">—</option>' + exps.map((e) => `<option value="${e.date}">${fmtExp(e.date)} · ${dteOf(e.date)}d</option>`).join('');
+    $('cv-exp').disabled = !exps.length;
+    $('cv-strike-sel').innerHTML = '<option value="">—</option>'; $('cv-strike-sel').disabled = true;
+    cvStatus(`${t} $${S.toFixed(2)}` + (cvDiv.ex ? ` · ex-div ${cvDiv.ex}${cvDiv.est ? ' (proj.)' : ''} $${cvDiv.amt.toFixed(2)}` : ''));
+    cvSetHeld('legs'); cvSync(); cvCalc();
+  } catch (e) { cvStatus(`${t}: ${e.message}`, true); }
+}
+function cvFillStrikes() {
+  const d = $('cv-exp').value, sel = $('cv-strike-sel');
+  sel.innerHTML = '<option value="">—</option>'; sel.disabled = true; $('cv-quote-chips').innerHTML = '';
+  if (!d || !cvChain) return;
+  $('cv-expdate').value = d; $('cv-dte').value = dteOf(d); cvApplyDiv(); cvCalc();
+  const exp = cvChain.expirations.find((e) => e.date === d);
+  const stock = num('cv-stock') || 0;
+  const strikes = (exp?.strikes || []).map((s) => ({ k: s.strike, call: s.call || '', put: s.put || '', cs: s.callStreamer || '', ps: s.putStreamer || '' })).sort((a, b) => a.k - b.k);
+  sel.innerHTML = '<option value="">—</option>' + strikes.map((s) =>
+    `<option value="${s.k}" data-call="${s.call}" data-put="${s.put}" data-cs="${s.cs}" data-ps="${s.ps}">${s.k}${s.k <= stock ? '' : ' (OTM)'}</option>`).join('');
+  sel.disabled = !strikes.length;
+  // default: the highest strike at or below the stock (the scan's ITM-only default)
+  const pick = strikes.filter((s) => s.k <= stock).pop() || strikes[0];
+  if (pick) { sel.value = String(pick.k); cvLoadLegs(); }
+}
+async function cvLoadLegs() {
+  const opt = $('cv-strike-sel').selectedOptions[0];
+  $('cv-quote-chips').innerHTML = '';
+  if (!opt || !opt.value) return;
+  const K = parseFloat(opt.value), exp = $('cv-exp').value, s = num('cv-stock') || 0;
+  $('cv-strike').value = opt.value; cvCalc();
+  cvStatus('loading legs…');
+  try {
+    let pb, pa, cb, ca, source = 'live', oi = null, volume = null;
+    const q = data.live() && opt.dataset.call && opt.dataset.put
+      ? await fetch('/api/option-quotes?symbols=' + encodeURIComponent([opt.dataset.put, opt.dataset.call].join(','))).then((r) => r.json()).catch(() => [])
+      : [];
+    const pq = q.find((x) => x.symbol === opt.dataset.put), cq = q.find((x) => x.symbol === opt.dataset.call);
+    if (pq && cq && isFinite(pq.ask) && isFinite(cq.bid)) {
+      pb = pq.bid; pa = pq.ask; cb = cq.bid; ca = cq.ask;
+      oi = pq.oi != null && cq.oi != null ? Math.min(pq.oi, cq.oi) : null; volume = (pq.volume || 0) + (cq.volume || 0);
+    } else {
+      const iv = ivForExpiry(cvMetrics, exp);
+      if (!(iv > 0)) throw new Error('no option quotes (add a tastytrade login under Settings for real prices)');
+      const T = yearsTo(exp);
+      pb = pa = bsPrice('P', s, K, T, iv); cb = ca = bsPrice('C', s, K, T, iv); source = 'model';
+    }
+    const pm = (pb + pa) / 2, cm = (cb + ca) / 2;
+    cvLoaded = { ...cvLoaded, exp, strike: K, put: opt.dataset.put, call: opt.dataset.call, ps: opt.dataset.ps, cs: opt.dataset.cs, pb, pa, cb, ca, oi, volume, source };
+    $('cv-put').value = pm.toFixed(2); $('cv-call').value = cm.toFixed(2);
+    cvSetHeld('legs'); cvSync(); cvCalc();
+    $('cv-quote-chips').innerHTML = source === 'model'
+      ? `<span class="hint" style="margin:0">model prices: put ${pm.toFixed(2)} · call ${cm.toFixed(2)} · net debit ${(s + pm - cm).toFixed(2)}</span>`
+      : `<span class="chip">Put<b>${pb.toFixed(2)} / ${pa.toFixed(2)}</b></span><span class="chip">Call<b>${cb.toFixed(2)} / ${ca.toFixed(2)}</b></span>`
+        + `<span class="hint" style="align-self:center;margin:0">bid / ask · net debit at mid ${(s + pm - cm).toFixed(2)}</span>`;
+    cvStatus(`${cvLoaded.ticker} $${s.toFixed(2)} · ${opt.value} conversion` + (source === 'model' ? ' · model prices' : ''));
+  } catch (e) { cvStatus(e.message, true); }
+}
+function cvTrack() {
+  const r = cvResult; if (!r) return;
+  const exp = $('cv-expdate').value, ticker = ($('cv-ticker').value || '').trim().toUpperCase();
+  const S = num('cv-stock'), put = num('cv-put'), call = num('cv-call');
+  if (!ticker || !exp || S == null || put == null || call == null) { cvStatus('Track needs a ticker, an expiration date and the stock, put and call prices', true); return; }
+  const L = cvLoaded && cvLoaded.ticker === ticker && cvLoaded.exp === exp && cvLoaded.strike === r.K ? cvLoaded : null;
+  const legs = [{ type: 'S', strike: 0, qty: 1, price: S },
+    { type: 'P', strike: r.K, qty: 1, price: put, symbol: L?.put, streamer: L?.ps || undefined, bid: L?.pb, ask: L?.pa },
+    { type: 'C', strike: r.K, qty: -1, price: call, symbol: L?.call, streamer: L?.cs || undefined, bid: L?.cb, ask: L?.ca }];
+  const net = S + put - call;
+  const metrics = L ? cvMetrics : null;
+  onTrack({
+    strategyId: 'calc-conv', strategyName: 'Conversion calculator', template: 'conversion', symbol: ticker, expiry: exp, dte: Math.round(r.d), multiplier: 100,
+    S, net, credit: 0, debit: net, iv: ivForExpiry(metrics, exp) || null, em: null, ivRank: metrics?.ivRank ?? null, pop: r.c.profit > 0 ? 1 : 0,
+    maxGain: r.c.profit, maxLoss: r.c.profit < 0 ? -r.c.profit : 0, annual: r.ann / 100, rr: r.ror / 100, breakevens: [net],
+    priceSource: L ? L.source : 'manual', earnings: metrics?.earnings || null, legs,
+  }) ? ($('cv-track').textContent = 'Tracked ✓') : ($('cv-track').textContent = 'Already tracked');
+  setTimeout(() => { $('cv-track').textContent = 'Track idea'; }, 2500);
+}
+const CV_IDS = ['cv-ticker', 'cv-stock', 'cv-strike', 'cv-put', 'cv-call', 'cv-debit', 'cv-expdate', 'cv-dte', 'cv-div', 'cv-qty', 'cv-fees', 'cv-funding', 'cv-rf', 'cv-mrate', 'cv-target'];
+function cvSave() { try { const o = { held: cvHeld }; CV_IDS.forEach((id) => { o[id] = $(id).value; }); localStorage.setItem(CV_LS, JSON.stringify(o)); } catch { /* full */ } }
+function cvRestore() {
+  try {
+    const o = JSON.parse(localStorage.getItem(CV_LS) || 'null'); if (!o) return;
+    CV_IDS.forEach((id) => { if (o[id] != null) $(id).value = o[id]; });
+    cvSetHeld(o.held === 'debit' ? 'debit' : 'legs');
+    if ($('cv-expdate').value) $('cv-dte').value = dteOf($('cv-expdate').value);
+  } catch { /* bad save */ }
+}
+function cvReset() {
+  ['cv-ticker', 'cv-stock', 'cv-strike', 'cv-put', 'cv-call', 'cv-debit', 'cv-expdate', 'cv-dte'].forEach((id) => { $(id).value = ''; });
+  $('cv-div').value = 0; $('cv-qty').value = 1; $('cv-fees').value = 2; $('cv-funding').value = 'cash';
+  $('cv-rf').value = 3.7; $('cv-mrate').value = 8; $('cv-target').value = 12;
+  $('cv-exp').innerHTML = '<option value="">—</option>'; $('cv-exp').disabled = true;
+  $('cv-strike-sel').innerHTML = '<option value="">—</option>'; $('cv-strike-sel').disabled = true;
+  $('cv-quote-chips').innerHTML = ''; cvChain = null; cvMetrics = null; cvLoaded = null; cvDiv = { amt: 0, ex: null, est: false }; cvStatus('');
+  cvSetHeld('legs'); cvCalc();
+}
+function showCalc(name) {
+  document.querySelectorAll('#calc-tabs button').forEach((b) => b.classList.toggle('on', b.dataset.calc === name));
+  document.querySelectorAll('#tab-calc .calc-grid').forEach((g) => g.classList.toggle('hidden', g.id !== 'calc-' + name));
+  localStorage.setItem('sl-calc-tab', name);
+}
+
 export function initCalc({ trackIdea }) {
   onTrack = trackIdea;
+  $('calc-tabs').onclick = (e) => { const b = e.target.closest('button'); if (b) showCalc(b.dataset.calc); };
+  showCalc(localStorage.getItem('sl-calc-tab') === 'conv' ? 'conv' : 'bw');
+  ['cv-stock', 'cv-put', 'cv-call'].forEach((id) => $(id).addEventListener('input', () => { cvSetHeld('legs'); cvSync(); cvCalc(); }));
+  $('cv-debit').addEventListener('input', () => { cvSetHeld('debit'); cvCalc(); });
+  $('cv-expdate').addEventListener('input', () => { const v = $('cv-expdate').value; if (v) $('cv-dte').value = dteOf(v); cvApplyDiv(); cvCalc(); });
+  $('cv-dte').addEventListener('input', () => { $('cv-expdate').value = ''; cvCalc(); });
+  ['cv-strike', 'cv-div', 'cv-qty', 'cv-fees', 'cv-funding', 'cv-rf', 'cv-mrate', 'cv-target'].forEach((id) => $(id).addEventListener('input', cvCalc));
+  $('cv-funding').addEventListener('change', cvCalc);
+  $('cv-ticker').addEventListener('keydown', (e) => { if (e.key === 'Enter') cvLoadTicker(); });
+  $('cv-load').onclick = cvLoadTicker;
+  $('cv-exp').onchange = cvFillStrikes;
+  $('cv-strike-sel').onchange = cvLoadLegs;
+  $('cv-reset').onclick = cvReset;
+  $('cv-track').onclick = cvTrack;
+  cvSetHeld('legs'); cvRestore(); cvCalc();
   $('bw-prem').addEventListener('input', () => { setHeld('prem'); syncLinked(); calc(); });
   $('bw-debit').addEventListener('input', () => { setHeld('debit'); syncLinked(); calc(); });
   $('bw-stock').addEventListener('input', () => { syncLinked(); calc(); });

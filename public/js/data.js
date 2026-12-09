@@ -34,7 +34,7 @@ export async function underlyingPrices(symbols) {
       for (const s of symbols) {
         const q = snap.get(s) || {};
         const last = q.last > 0 ? q.last : q.mid > 0 ? q.mid : q.dayClose > 0 ? q.dayClose : null;
-        if (last) out.set(s, { last, prevClose: q.prevClose, source: 'tastytrade', summary: { dayId: q.dayId, prevDayId: q.prevDayId, dayClose: q.dayClose, prevClose: q.prevClose } });
+        if (last) out.set(s, { last, bid: q.bid, ask: q.ask, prevClose: q.prevClose, source: 'tastytrade', summary: { dayId: q.dayId, prevDayId: q.prevDayId, dayClose: q.dayClose, prevClose: q.prevClose } });
       }
     } catch (e) { console.warn('DXLink underlying snapshot failed', e); }
   }
@@ -177,6 +177,30 @@ export async function scan(strategies, symbolsFor, onProgress = () => {}) {
     const skip = (why) => skipped.push({ strategy: s.name, strategyId: s.id, symbol: sym, why });
     if (!S) { skip('no price'); continue; }
     if (!ch || ch.error) { skip(ch?.error || 'no option chain'); continue; }
+    if (s.template === 'conversion' && s.strikeMode === 'conv') {
+      // Every strike within ±convPct% of the price (at or below it when ITM only), with a put and a call,
+      // in every expiration inside the DTE range (the Options Dashboard's conversion scanner)
+      const band = (s.convPct ?? 15) / 100, q = prices.get(sym) || {}, dv = m?.dividend;
+      let n0 = 0;
+      for (const exp of ch.expirations) {
+        if (!(exp.dte >= s.dteMin && exp.dte <= s.dteMax) || expiryTime(exp.date) <= Date.now()) continue;
+        const iv = ivForExpiry(m, exp.date), T = yearsTo(exp.date);
+        // the dividend counts only if you hold the shares on the ex-date, i.e. it falls before expiration
+        const div = dv?.exDate && dv.exDate < exp.date ? dv.amount || 0 : 0;
+        for (const k of exp.strikes) {
+          if (Math.abs(k.strike - S) / S > band || (s.itmOnly !== false && k.strike > S)) continue;
+          if (live() && (!k.put || !k.call)) continue;
+          n0++;
+          rangeItems.push({ s, symbol: sym, expiry: exp.date, dte: exp.dte, S, prevClose: q.prevClose, iv, T, em: iv > 0 ? expectedMove(S, iv, T) : null,
+            stockBid: q.bid, stockAsk: q.ask, div, dividend: dv || null,
+            legs: [{ type: 'S', strike: 0, qty: 1 }, { type: 'P', strike: k.strike, qty: 1, streamer: k.putStreamer, symbol: k.put },
+              { type: 'C', strike: k.strike, qty: -1, streamer: k.callStreamer, symbol: k.call }], fill: s.fill,
+            ivRank: m?.ivRank ?? null, earnings: m?.earnings || null, multiplier: ch.multiplier || 100, chainSource: ch.source });
+        }
+      }
+      if (!n0) skip(`no strike within ${s.convPct ?? 15}% of the price between ${s.dteMin} and ${s.dteMax} DTE`);
+      continue;
+    }
     if (RANGE_MODE[s.template] && s.strikeMode === RANGE_MODE[s.template]) {
       // Every strike in the % range, in EVERY expiration inside the DTE range (the Options Dashboard's scanners):
       // buy-write = calls % in the money, short put = puts % out of the money. Both have the strike below the price.
@@ -236,7 +260,7 @@ async function priceRange(items, onProgress) {
   if (!items.length) return;
   const quotes = new Map();
   if (live()) {
-    const syms = [...new Set(items.map((it) => it.legs.find((l) => l.type !== 'S').symbol).filter(Boolean))];
+    const syms = [...new Set(items.flatMap((it) => it.legs.filter((l) => l.type !== 'S').map((l) => l.symbol)).filter(Boolean))];
     let done = 0;
     await pool(Array.from({ length: Math.ceil(syms.length / 100) }, (_, i) => syms.slice(i * 100, i * 100 + 100)), 3, async (batch) => {
       const list = await getJSON('/api/option-quotes?symbols=' + encodeURIComponent(batch.join(','))).catch(() => []);
@@ -244,18 +268,36 @@ async function priceRange(items, onProgress) {
       onProgress(`Quoting options… ${Math.min(syms.length, done += batch.length)}/${syms.length}`);
     });
   }
+  // fill price: mid; natural = buy at the ask, sell at the bid; or the bid / last
+  const at = (l, q, fill) => {
+    const mid = q.bid > 0 && q.ask > 0 ? (q.bid + q.ask) / 2 : null;
+    return fill === 'natural' ? (l.qty > 0 ? q.ask : q.bid) : fill === 'bid' ? q.bid : fill === 'last' ? q.last : mid;
+  };
   for (const it of items) {
-    const call = it.legs.find((l) => l.type !== 'S');
-    for (const l of it.legs) if (l.type === 'S') l.price = it.S;
-    const q = quotes.get(call.symbol);
-    if (q) {
-      const mid = q.bid > 0 && q.ask > 0 ? (q.bid + q.ask) / 2 : null;
-      const p = it.fill === 'natural' || it.fill === 'bid' ? q.bid : it.fill === 'last' ? q.last : mid;
-      if (!(p > 0)) { it.drop = true; continue; }
-      Object.assign(call, { price: p, bid: q.bid, ask: q.ask });
-      Object.assign(it, { oi: q.oi, volume: q.volume, delta: q.delta, spreadPct: mid ? (q.ask - q.bid) / mid : null, priceSource: 'live' });
+    const opts = it.legs.filter((l) => l.type !== 'S'), conv = it.s.template === 'conversion';
+    for (const l of it.legs) if (l.type === 'S') {
+      // a conversion buys the shares at the stock's mid (natural: the ask), like the dashboard; others at the last price
+      const sm = it.stockBid > 0 && it.stockAsk > 0 ? (it.stockBid + it.stockAsk) / 2 : it.S;
+      l.price = !conv ? it.S : it.fill === 'natural' ? (it.stockAsk > 0 ? it.stockAsk : it.S) : sm;
+    }
+    const qs = opts.map((l) => quotes.get(l.symbol));
+    if (qs.every(Boolean)) {
+      if (conv) {  // the dashboard skips a put with no ask or a call with no bid
+        const pq = qs[opts.findIndex((l) => l.type === 'P')], cq = qs[opts.findIndex((l) => l.type === 'C')];
+        if (!(pq.ask > 0) || !(cq.bid > 0)) { it.drop = true; continue; }
+      }
+      let bad = false;
+      opts.forEach((l, i) => { const q = qs[i], p = at(l, q, it.fill); if (!(p > 0)) bad = true; Object.assign(l, { price: p, bid: q.bid, ask: q.ask }); });
+      if (bad) { it.drop = true; continue; }
+      const one = opts.length === 1 ? qs[0] : null, mid = one && one.bid > 0 && one.ask > 0 ? (one.bid + one.ask) / 2 : null;
+      Object.assign(it, {
+        oi: qs.some((q) => q.oi == null) ? null : Math.min(...qs.map((q) => q.oi)), volume: qs.reduce((a, q) => a + (q.volume || 0), 0),
+        delta: one ? one.delta : null, spreadPct: mid ? (one.ask - one.bid) / mid : null,
+        spread: qs.reduce((a, q) => a + (q.ask - q.bid), 0) + (it.stockBid > 0 && it.stockAsk > 0 ? it.stockAsk - it.stockBid : 0),
+        priceSource: 'live',
+      });
     } else if (it.iv > 0) {
-      call.price = bsPrice(call.type, it.S, call.strike, it.T, it.iv);
+      for (const l of opts) l.price = bsPrice(l.type, it.S, l.strike, it.T, it.iv);
       it.priceSource = 'model';
     } else it.drop = true;
   }
