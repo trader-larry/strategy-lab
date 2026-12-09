@@ -8,6 +8,8 @@ import { initCalc } from './calc.js';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// P&L colour: green above $0, red below, plain when it shows as $0 (or no value)
+const pnlCls = (v, d = 0) => (v == null || +v.toFixed(d) === 0 ? '' : v > 0 ? 'up' : 'down');
 const money = (v, d = 0) => { if (v == null) return '—'; const r = +v.toFixed(d); return (r < 0 ? '-' : '') + '$' + Math.abs(r).toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d }); };
 const pct = (v, d = 0) => (v == null || !isFinite(v) ? '—' : (v * 100).toFixed(d) + '%');
 const px = (v) => (v == null || !isFinite(v) ? '—' : v.toFixed(2));
@@ -568,7 +570,7 @@ function renderTracker() {
     `<table><thead><tr><th>Strategy</th><th class="num">Ideas</th><th class="num">Open</th><th class="num">Closed</th><th class="num">Win rate</th><th class="num">Avg PoP at entry (closed)</th>
       <th class="num">Closed P&amp;L</th><th class="num">Open P&amp;L</th></tr></thead><tbody>${[...groups.values()].map((g) => `<tr><td>${esc(g.name)}</td><td class="num">${g.n}</td><td class="num">${g.open}</td>
       <td class="num">${g.closed}</td><td class="num">${g.closed ? pct(g.wins / g.closed) : '—'}</td><td class="num">${g.closed ? pct(g.closedPopSum / g.closed) : '—'}</td>
-      <td class="num ${g.pnl >= 0 ? 'up' : 'down'}">${g.closed ? money(g.pnl) : '—'}</td><td class="num ${g.openPnl >= 0 ? 'up' : 'down'}">${g.open ? money(g.openPnl) : '—'}</td></tr>`).join('')}</tbody></table>`;
+      <td class="num ${g.closed ? pnlCls(g.pnl) : ''}">${g.closed ? money(g.pnl) : '—'}</td><td class="num ${g.open ? pnlCls(g.openPnl) : ''}">${g.open ? money(g.openPnl) : '—'}</td></tr>`).join('')}</tbody></table>`;
   const filter = $('#tr-filter').value;
   const rows = ideas.filter((i) => filter === 'all' || i.status === filter).sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
   if (!rows.length) { $('#tr-list').innerHTML = '<p class="muted">Nothing here yet.</p>'; return; }
@@ -586,7 +588,7 @@ function renderTracker() {
       <td>${esc(i.strategyName)}</td><td>${esc(legsText(i.legs))}</td><td>${day(i.expiry)}</td><td class="num">${px(i.entry.S)}</td>
       <td class="num">${i.entry.net < 0 ? px(-i.entry.net) + ' cr' : px(i.entry.net) + ' db'}</td><td class="num">${i.entry.maxLoss == null ? 'Uncapped' : money(i.entry.maxLoss)}</td>
       <td class="num">${i.entry.maxGain == null ? 'Uncapped' : money(i.entry.maxGain)}</td><td class="num">${pct(i.entry.pop)}</td>
-      <td class="num">${last ? px(last.S) : '—'}</td><td class="num ${pnl >= 0 ? 'up' : 'down'}">${pnl == null ? '—' : money(pnl)}</td><td>${st}</td>
+      <td class="num">${last ? px(last.S) : '—'}</td><td class="num ${pnlCls(pnl)}">${pnl == null ? '—' : money(pnl)}</td><td>${st}</td>
       <td>${i.status === 'open' ? '<button class="small ghost close" title="Close this paper idea at its last mark">Close</button> ' : ''}<button class="small ghost del" title="Delete">✕</button></td>`;
     tr.classList.add('clickable'); tr.title = 'Click to see this idea on a chart';
     tr.onclick = (e) => { if (!e.target.closest('button')) openChart(trackedToIdea(i)); };

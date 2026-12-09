@@ -84,7 +84,7 @@ function renderHead() {
       <div><b>${it.iv ? (it.iv * 100).toFixed(1) + '%' : '—'}</b><span>IV</span></div>
       ${it.protection != null ? `<div><b>${((it.ifCalled ?? it.rr) * 100).toFixed(1)}%</b><span>${it.ifCalled != null ? 'If called' : 'Return on risk'} (${(it.annual * 100).toFixed(1)}%/yr)</span></div>
         <div><b>${(it.protection * 100).toFixed(1)}%</b><span>Protection</span></div><div><b>${it.extrinsic.toFixed(2)}</b><span>Extrinsic</span></div>` : ''}
-      ${tr ? `<div><b class="${pnl >= 0 ? 'up' : 'down'}">${pnl == null ? '—' : money(pnl)}</b><span>${tr.status === 'closed' ? 'Result' : 'P&L now'}</span></div>`
+      ${tr ? `<div><b class="${pnl == null || Math.round(pnl) === 0 ? '' : pnl > 0 ? 'up' : 'down'}">${pnl == null ? '—' : money(pnl)}</b><span>${tr.status === 'closed' ? 'Result' : 'P&L now'}</span></div>`
         : '<div><button class="primary small" id="chart-track">Track idea</button><span>&nbsp;</span></div>'}
     </div>`;
   const b = $('#chart-track');
