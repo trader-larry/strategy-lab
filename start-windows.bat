@@ -9,7 +9,9 @@ where node >nul 2>nul || (echo Node.js is not installed. Get the LTS version fro
 rem Open Strategy Lab in their own app window (no tabs or address bar). Chrome and Edge remember the
 rem size and position of that window for next time. Set APPWINDOW=0 to open a normal browser tab instead.
 set APPWINDOW=1
-set URL=http://localhost:8790
+rem Chrome remembers that position by host and path but not by port, so http://localhost:8790 would share
+rem Desktop Charts' window (http://localhost:8787). The /index.html path gives Strategy Lab a window of its own.
+set URL=http://localhost:8790/index.html
 set BROWSER=
 rem If you installed Strategy Lab as an app (browser menu -> Install), open that instead, 2 seconds after the server starts.
 set "LNK=%APPDATA%\Microsoft\Windows\Start Menu\Programs\Chrome Apps\Strategy Lab.lnk"
