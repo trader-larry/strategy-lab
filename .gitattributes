@@ -1,0 +1,7 @@
+# Kept out of `git archive` downloads.
+.gitattributes   export-ignore
+.gitignore       export-ignore
+.github/         export-ignore
+docs/            export-ignore
+*.bat text eol=crlf
+*.vbs text eol=crlf
