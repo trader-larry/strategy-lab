@@ -48,10 +48,8 @@ it reads market data only.
 
 You need **Node.js 18 or newer** ([nodejs.org](https://nodejs.org), the LTS version). There are no npm packages.
 
-- Windows: open the Strategy Lab folder in File Explorer, click the address bar, type `cmd` and press Enter.
-  In the window that opens, type `node server.js` and press Enter, then open http://localhost:8790.
-  (`start-windows.bat` does the same with a double-click and opens the app window for you, but Windows
-  Smart App Control blocks downloaded .bat files. If it's off on your PC, the .bat works.)
+- Windows: before you extract the ZIP, right-click it → Properties → tick **Unblock** → OK (otherwise Smart App
+  Control may block `start-windows.bat`). Then extract it and double-click `start-windows.bat`.
 - Mac: right-click `start-mac.command` → Open (first time), then double-click
 - Anything: `node server.js`, then open http://localhost:8790
 
