@@ -3,7 +3,7 @@
 import { DxLink } from './dxlink.js';
 import { stockStats } from './screen.js';
 import { bsPrice, bsDelta, yearsTo, ivForExpiry, expectedMove, payoffAt, expiryTime } from './math.js';
-import { TEMPLATES, RANGE_MODE, pickExpiration, buildLegs, evaluate, legPrice } from './strategies.js';
+import { TEMPLATES, RANGE_MODE, pickExpiration, buildLegs, deltaCandidates, deltaRange, evaluate, legPrice } from './strategies.js';
 
 export let status = { mode: 'free' };
 const dx = new DxLink();
@@ -288,12 +288,20 @@ export async function scan(strategies, symbolsFor, onProgress = () => {}) {
         deltaSrc.add('model'); return bsDelta(type, S, k.strike, T, iv);
       };
     }
-    const b = buildLegs(s.template, exp, S, em, s, deltaOf);
-    if (b.error) { skip(b.error); continue; }
-    // the short option's delta (the scanner's Delta column)
-    const shortLeg = s.strikeMode === 'delta' ? b.legs.find((l) => l.type !== 'S' && l.qty < 0 && l.delta != null) : null;
-    items.push({ delta: shortLeg?.delta ?? null, deltaSource: deltaSrc ? (deltaSrc.has('live') ? 'live' : 'model') : null, s, symbol: sym, expiry: exp.date, dte: exp.dte, S, prevClose: prices.get(sym)?.prevClose, iv, T, em, legs: b.legs, fill: s.fill,
-      ivRank: m?.ivRank ?? null, earnings: m?.earnings || null, multiplier: ch.multiplier || 100, chainSource: ch.source });
+    // delta range: one idea per short strike inside it; otherwise one idea
+    const drivers = s.strikeMode === 'delta' ? deltaCandidates(s.template, exp, S, s, deltaOf) : [null];
+    if (!drivers.length) { const r = deltaRange(s); skip(`no strike with delta ${r.lo.toFixed(2)}-${r.hi.toFixed(2)} in ${exp.date}`); continue; }
+    const seen = new Set();
+    for (const di of drivers) {
+      const b = buildLegs(s.template, exp, S, em, s, deltaOf, di);
+      if (b.error) { if (drivers.length === 1) skip(b.error); continue; }
+      const key = b.legs.map((l) => l.type + l.strike + l.qty).join('/');
+      if (seen.has(key)) continue; seen.add(key);
+      // the short option's delta (the scanner's Delta column)
+      const shortLeg = s.strikeMode === 'delta' ? b.legs.find((l) => l.type !== 'S' && l.qty < 0 && l.delta != null) : null;
+      items.push({ delta: shortLeg?.delta ?? null, deltaSource: deltaSrc ? (deltaSrc.has('live') ? 'live' : 'model') : null, s, symbol: sym, expiry: exp.date, dte: exp.dte, S, prevClose: prices.get(sym)?.prevClose, iv, T, em, legs: b.legs, fill: s.fill,
+        ivRank: m?.ivRank ?? null, earnings: m?.earnings || null, multiplier: ch.multiplier || 100, chainSource: ch.source });
+    }
   }
   onProgress(`Pricing ${items.length + rangeItems.length} ideas…`);
   await priceLegs(items);

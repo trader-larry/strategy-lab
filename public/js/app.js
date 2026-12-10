@@ -1,6 +1,6 @@
 // Strategy Lab UI: Quick Ideas, Scanner, Strategies, Idea Tracker, Settings.
 import * as data from './data.js';
-import { TEMPLATES, QUICK, RANGE_MODE, newStrategy, defaultStrategies, defaultBuyWrite, defaultShortPut, defaultConversion, defaultPfcs, BUY_WRITE_RULES, legsText, isLocked, shownBreakevens, priceText } from './strategies.js';
+import { TEMPLATES, QUICK, RANGE_MODE, newStrategy, defaultStrategies, defaultBuyWrite, defaultShortPut, defaultConversion, defaultPfcs, BUY_WRITE_RULES, legsText, isLocked, shownBreakevens, priceText, deltaRange } from './strategies.js';
 import { expiryTime } from './math.js';
 import { openChart, setTrackHandler } from './chart.js';
 import { initCalc } from './calc.js';
@@ -460,7 +460,7 @@ function stSummary(s) {
   const strikes = s.template === 'put_financed_call_spread' && s.strikeMode === 'pfcs' ? `${s.offHighMin ?? 0}-${s.offHighMax ?? 100}% off high${s.requireTurnUp !== false ? ', turned up' : ''} · credit ≈${Math.round((s.creditShare ?? 0.2) * 100)}% of max`
     : isRangeMode(s) && s.template === 'conversion' ? `strikes ±${s.convPct ?? 15}%${s.itmOnly !== false ? ', ITM only' : ''} · ${s.funding === 'margin' ? 'margin' : 'cash'}`
     : isRangeMode(s) ? (s.template === 'buy_write' ? `${s.itmMin ?? 10}-${s.itmMax ?? 30}% ITM` : `${s.otmMin ?? 10}-${s.otmMax ?? 30}% OTM`)
-    : s.strikeMode === 'pct' ? `${s.strikePct}% from price` : s.strikeMode === 'delta' ? `${(s.targetDelta ?? 0.3).toFixed(2)} delta` : `${s.emMult}× EM`;
+    : s.strikeMode === 'pct' ? `${s.strikePct}% from price` : s.strikeMode === 'delta' ? `${deltaRange(s).lo.toFixed(2)}-${deltaRange(s).hi.toFixed(2)} delta` : `${s.emMult}× EM`;
   return `${esc(t?.name || s.template)} · ${esc(wl)} · ${s.dteMin}-${s.dteMax} DTE · ${strikes}${s.enabled ? '' : ' · off'}`;
 }
 function renderStrategies() {
@@ -488,7 +488,9 @@ function renderStrategies() {
           : isRangeMode(s) && s.template === 'buy_write' ? field(s, 'itmMin', 'Min % ITM', 'number', 'step="1" min="0"') + field(s, 'itmMax', 'Max % ITM', 'number', 'step="1" min="0"')
           : isRangeMode(s) ? field(s, 'otmMin', 'Min % OTM', 'number', 'step="1" min="0"') + field(s, 'otmMax', 'Max % OTM', 'number', 'step="1" min="0"')
           : s.strikeMode === 'pct' ? field(s, 'strikePct', '% from price', 'number', 'step="0.5" min="0"')
-          : s.strikeMode === 'delta' ? field({ ...s, targetDelta: s.targetDelta ?? 0.3 }, 'targetDelta', 'Target delta', 'number', `step="0.01" min="0.01" max="0.99" title="${s.template === 'buy_write' ? 'The short call\'s delta, e.g. 0.80 for a deep in-the-money call' : 'The short option\'s delta, without the sign (0.30 = a 30-delta put or call)'}"`) : field(s, 'emMult', 'Short strike × EM', 'number', 'step="0.05" min="0.1"')}
+          : s.strikeMode === 'delta' ? (() => { const r = deltaRange(s), tip = s.template === 'buy_write' ? 'The short call\'s delta, e.g. 0.70-0.90 for deep in-the-money calls' : 'The short option\'s delta, without the sign (0.20-0.30 = 20- to 30-delta puts or calls)';
+              return field({ ...s, deltaMin: r.lo }, 'deltaMin', 'Min delta', 'number', `step="0.01" min="0" max="1" title="${tip}"`) + field({ ...s, deltaMax: r.hi }, 'deltaMax', 'Max delta', 'number', `step="0.01" min="0" max="1" title="${tip}. One idea for each strike in the range."`); })()
+          : field(s, 'emMult', 'Short strike × EM', 'number', 'step="0.05" min="0.1"')}
         ${TEMPLATES[s.template]?.legs.some((l) => l[2].includes('wing')) ? field(s, 'wing', 'Wing (strikes)', 'number', 'step="1" min="1"') : ''}
         <label>Earnings<select data-k="earnings">${[['any', 'Any'], ['avoid', 'Avoid before expiry'], ['only', 'Only with earnings']].map(([v, t]) => `<option value="${v}" ${s.earnings === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
       </fieldset>

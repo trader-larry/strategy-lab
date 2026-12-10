@@ -5,7 +5,8 @@ import { analyze } from './math.js';
 //  atm  = strike nearest the price
 //  up   = strike nearest price + EM x emMult      dn = strike nearest price - EM x emMult
 //  wing = `wing` strikes further out than the short strike
-// or, with strikeMode 'delta', up / dn = the strike whose delta (|delta| for puts) is nearest targetDelta
+// or, with strikeMode 'delta', one idea per short strike whose |delta| is inside deltaMin..deltaMax (the other side
+// gets the strike whose delta is nearest that one's)
 export const TEMPLATES = {
   long_call:        { name: 'Call', dir: 'bullish', legs: [['+', 'C', 'atm']] },
   call_debit_spread:{ name: 'Call Spread', dir: 'bullish', legs: [['+', 'C', 'atm'], ['-', 'C', 'up']] },
@@ -36,7 +37,7 @@ export function newStrategy(over = {}) {
   return {
     id: 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
     name: 'New strategy', template: 'bull_put_spread', enabled: true, symbols: '',
-    dteMin: 21, dteMax: 45, dteTarget: 30, emMult: 1, wing: 1, fill: 'mid', strikeMode: 'em', strikePct: 10, targetDelta: 0.3,
+    dteMin: 21, dteMax: 45, dteTarget: 30, emMult: 1, wing: 1, fill: 'mid', strikeMode: 'em', strikePct: 10, deltaMin: 0.2, deltaMax: 0.3,
     ivRankMin: null, ivRankMax: null, minPop: null, minCredit: null, maxDebit: null, maxLoss: null, minRR: null,
     minAnnual: null, minProtection: null, minExtrinsic: null, minOI: null, minVol: null, maxDelta: null, itmMin: 10, itmMax: 30, otmMin: 10, otmMax: 30, listAll: true,
     earnings: 'any', autoTrack: false, notes: '', ...over,
@@ -116,9 +117,38 @@ export function pickExpiration(chain, s) {
   return ok.reduce((a, b) => (Math.abs(b.dte - s.dteTarget) < Math.abs(a.dte - s.dteTarget) ? b : a));
 }
 
+// Delta range for strikeMode 'delta' (a blank end, or an older saved strategy's one target delta: target ±0.05)
+export function deltaRange(s) {
+  const t = s.targetDelta ?? 0.25;
+  let lo = s.deltaMin ?? Math.max(0, t - 0.05), hi = s.deltaMax ?? Math.min(1, t + 0.05);
+  lo = Math.abs(lo); hi = Math.abs(hi);
+  return lo <= hi ? { lo, hi } : { lo: hi, hi: lo };
+}
+// The side whose strikes the delta range walks: the first short leg at 'up' / 'dn', else the first leg there
+export function deltaDriver(templateId) {
+  const legs = TEMPLATES[templateId]?.legs || [];
+  const at = (l) => l[2] === 'up' || l[2] === 'dn';
+  const l = legs.find((x) => x[0] === '-' && at(x)) || legs.find(at);
+  return l ? { side: l[2], type: l[1] } : null;
+}
+// Strike indexes on the driver side whose |delta| is inside the range
+export function deltaCandidates(templateId, exp, S, s, deltaOf) {
+  const dr = deltaDriver(templateId);
+  if (!dr) return [null];
+  const ks = exp.strikes, { lo, hi } = deltaRange(s);
+  const atm = ks.reduce((bi, k, i) => (Math.abs(k.strike - S) < Math.abs(ks[bi].strike - S) ? i : bi), 0);
+  const out = [];
+  ks.forEach((k, i) => {
+    if (dr.side === 'up' ? i <= atm : i >= atm) return;
+    const d = Math.abs(deltaOf(k, dr.type));
+    if (isFinite(d) && d >= lo - 1e-9 && d <= hi + 1e-9) out.push(i);
+  });
+  return out;
+}
+
 // Concrete legs for a template: [{ type, strike, qty, streamer }] or { error }
 // deltaOf(strikeRow, 'C'|'P') -> delta, needed for strikeMode 'delta'
-export function buildLegs(templateId, exp, S, em, { emMult = 1, wing = 1, strikeMode = 'em', strikePct = 10, itmMin = 10, itmMax = 30, otmMin = 10, otmMax = 30, targetDelta = 0.3 } = {}, deltaOf = null) {
+export function buildLegs(templateId, exp, S, em, { emMult = 1, wing = 1, strikeMode = 'em', strikePct = 10, itmMin = 10, itmMax = 30, otmMin = 10, otmMax = 30, targetDelta = 0.25 } = {}, deltaOf = null, driverIdx = null) {
   const t = TEMPLATES[templateId];
   if (!t) return { error: 'unknown template' };
   const ks = exp.strikes;
@@ -133,8 +163,11 @@ export function buildLegs(templateId, exp, S, em, { emMult = 1, wing = 1, strike
     if (!deltaOf) return { error: 'no deltas' };
     // the option type the template uses at each side (a buy-write's short call sits on the low side)
     const typeAt = (side) => t.legs.find((l) => l[2] === side || l[2].startsWith(side))?.[1];
-    const want = Math.abs(targetDelta ?? 0.3);
+    // a given driver strike (delta range scan): the other side matches its delta
+    const dr = driverIdx != null ? deltaDriver(templateId) : null;
+    const want = dr ? Math.abs(deltaOf(ks[driverIdx], dr.type)) : Math.abs(targetDelta ?? 0.25);
     const pick = (side) => {
+      if (dr && dr.side === side) return driverIdx;
       const type = typeAt(side); if (!type) return side === 'up' ? up : dn;
       let best = -1, bd = Infinity;
       ks.forEach((k, i) => {
