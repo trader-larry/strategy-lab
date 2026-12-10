@@ -1,4 +1,5 @@
 @echo off
+title Strategy Lab
 cd /d "%~dp0"
 rem Uses a portable Node.js in a "node" folder next to this file if there is one, otherwise the installed one.
 set "NODE=node"

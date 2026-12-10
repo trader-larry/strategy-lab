@@ -14,7 +14,8 @@ const path = require('path');
 const ROOT = __dirname;
 const CONFIG_PATH = path.join(ROOT, 'config.json');
 const PUBLIC_DIR = path.join(ROOT, 'public');
-const USER_AGENT = 'strategy-lab/0.1';
+const APP_VERSION = (() => { try { return require('./package.json').version || '?'; } catch { return '?'; } })();
+const USER_AGENT = `strategy-lab/${APP_VERSION}`;
 const FORCE_DEMO = false; // kept so the code copied from desktop-charts reads the same
 const DATA_DIR = path.join(ROOT, 'data');
 
@@ -665,9 +666,35 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+// The git commit and branch this copy runs, read straight from .git (no git program needed).
+// A release ZIP has no .git folder, so then only the version from package.json is shown.
+function gitInfo() {
+  try {
+    const gitDir = path.join(ROOT, '.git');
+    const head = fs.readFileSync(path.join(gitDir, 'HEAD'), 'utf8').trim();
+    if (!head.startsWith('ref: ')) return { commit: head.slice(0, 7) };
+    const ref = head.slice(5);
+    let sha = '';
+    try { sha = fs.readFileSync(path.join(gitDir, ref), 'utf8').trim(); } catch {
+      const line = fs.readFileSync(path.join(gitDir, 'packed-refs'), 'utf8').split('\n').find((l) => l.endsWith(' ' + ref));
+      if (line) sha = line.split(' ')[0];
+    }
+    return { commit: sha.slice(0, 7), branch: ref.replace(/^refs\/heads\//, '') };
+  } catch { return null; }
+}
+function versionLine() {
+  const g = gitInfo();
+  let s = `Strategy Lab v${APP_VERSION}`;
+  if (g && g.commit) s += ` (commit ${g.commit}${g.branch && g.branch !== 'main' ? `, branch ${g.branch}` : ''})`;
+  return s;
+}
+const VERSION_LINE = versionLine();
+process.title = VERSION_LINE; // the cmd window's title on Windows
+
 const PORT = Number(process.env.PORT) || loadConfig().port || 8790;
 server.listen(PORT, '127.0.0.1', () => {
-  console.log(`\n  Strategy Lab running at  http://localhost:${PORT}\n`);
+  console.log(`\n  ${VERSION_LINE}`);
+  console.log(`  Running at  http://localhost:${PORT}\n`);
   console.log(isConfigured() ? '  Data: tastytrade (option chains, IV rank, live bid/ask over DXLink)\n'
     : '  Data: free delayed prices from Yahoo Finance; option prices are MODEL estimates.\n  For real option prices, add your tastytrade login under Settings.\n');
   console.log('  Keep this window open while you use the app. Ctrl+C stops it.\n');
