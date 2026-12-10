@@ -380,7 +380,7 @@ function renderRsb(box, s, rows) {
   tbl.innerHTML = `<thead><tr><th>Symbol</th><th class="num">Stock</th><th class="num" title="Last close vs the 52-week high">52w off high</th><th class="num" title="5-day % move (z = against every 5-day move over the year)">5D % (z)</th>
     <th class="num" title="5-day move minus ${bench}'s, in % points">vs ${esc(bench)}</th><th class="num" title="(last − 20-day EMA) ÷ 14-day ATR">ATR vs 20EMA</th><th title="Up today and back over the 5-day EMA within 2 sessions (a daily stand-in for an intraday turn)">Turn</th>
     <th>Expiry</th><th>Legs</th><th class="num">Cr / Db</th><th class="num" title="Credit as a share of the max profit (target ${(tgt * 100).toFixed(0)}%)">Cr % max</th><th class="num">Max gain</th>
-    <th class="num">Breakeven</th><th class="num" title="52-week low">Support</th><th class="num" title="Close below this ends the idea: entry − ${s.killAtr ?? 2} ATR">Kill</th><th class="num">ATR</th><th>Earnings</th><th class="num">IVR</th><th class="num" title="Thinnest leg's open interest">OI</th><th>Data</th><th></th></tr></thead><tbody></tbody>`;
+    <th class="num">Breakeven</th><th class="num" title="52-week low">Support</th><th class="num" title="Close below this ends the idea: entry − ${s.killAtr ?? 2} ATR">Kill</th><th class="num">ATR</th><th>Earnings</th><th class="num" title="The long call's delta">Call Δ</th><th class="num" title="Thinnest leg's open interest">OI</th><th>Data</th><th></th></tr></thead><tbody></tbody>`;
   const tb = tbl.querySelector('tbody');
   for (const it of rows) {
     const c = it.scr || {}, put = it.legs.find((l) => l.type === 'P');
@@ -395,7 +395,7 @@ function renderRsb(box, s, rows) {
       <td class="num ${put && c.low52 && put.strike <= c.low52 ? 'up' : ''}" title="${put && c.low52 ? (put.strike <= c.low52 ? 'puts at or under support' : 'puts over support') : ''}">${px(c.low52)}</td>
       <td class="num down">${px(it.kill)}</td><td class="num">${px(c.atr)}</td>
       <td>${it.earnings?.date ? (earnIn ? '<span class="muted" title="Earnings before expiration: normal for a LEAP">' : '<span>') + day(it.earnings.date) + '</span>' : ''}</td>
-      <td class="num">${pct(it.ivRank)}</td><td class="num">${n(it.oi)}</td><td><span class="tag ${it.priceSource}" title="${esc(SRC_TEXT[it.priceSource])}">${it.priceSource}</span></td>
+      <td class="num">${(() => { const d = it.legs.find((l) => l.type === 'C' && l.qty > 0)?.delta; return d == null || !isFinite(d) ? '—' : Math.abs(d).toFixed(2); })()}</td><td class="num">${n(it.oi)}</td><td><span class="tag ${it.priceSource}" title="${esc(SRC_TEXT[it.priceSource])}">${it.priceSource}</span></td>
       <td>${it.fails.length ? `<span class="why">${esc(it.fails.join('; '))}</span>` : '<button class="small track">Track</button>'}</td>`;
     tr.classList.add('clickable'); tr.title = 'Click to see this trade on a chart';
     tr.onclick = (e) => { if (!e.target.closest('button')) openChart(it); };
@@ -405,7 +405,7 @@ function renderRsb(box, s, rows) {
   }
   makeSortable(tbl, s.id, [(i) => i.symbol, (i) => i.S, (i) => i.scr?.offHigh, (i) => i.scr?.chg5, (i) => i.scr?.vsBench, (i) => i.scr?.atrVsEma, (i) => (i.scr?.turnedUp ? 1 : 0),
     (i) => i.expiry, (i) => legsText(i.legs), (i) => i.net, (i) => i.share, (i) => i.maxGain, (i) => i.breakevens[0], (i) => i.scr?.low52, (i) => i.kill, (i) => i.scr?.atr,
-    (i) => i.earnings?.date, (i) => i.ivRank, (i) => i.oi, (i) => i.priceSource]);
+    (i) => i.earnings?.date, (i) => { const d = i.legs.find((l) => l.type === 'C' && l.qty > 0)?.delta; return d == null ? null : Math.abs(d); }, (i) => i.oi, (i) => i.priceSource]);
   const wrap = document.createElement('div'); wrap.className = 'tbl-wrap'; wrap.append(tbl); box.append(wrap);
 }
 
@@ -495,7 +495,9 @@ function renderStrategies() {
         <label>Earnings<select data-k="earnings">${[['any', 'Any'], ['avoid', 'Avoid before expiry'], ['only', 'Only with earnings']].map(([v, t]) => `<option value="${v}" ${s.earnings === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
       </fieldset>
       <fieldset><legend>Filters (blank = no filter)</legend>
-        ${field(s, 'ivRankMin', 'IV rank min %')}${field(s, 'ivRankMax', 'IV rank max %')}${field(s, 'minPop', 'Min PoP %')}
+        ${s.template === 'put_financed_call_spread' && s.strikeMode === 'pfcs'
+          ? field(s, 'deltaMin', 'Min delta', 'number', 'step="0.01" min="0" max="1" title="The long call\'s delta: the scan buys the call whose delta is nearest the middle of the range instead of the at-the-money call (live from tastytrade, else the model). Blank = at the money."') + field(s, 'deltaMax', 'Max delta', 'number', 'step="0.01" min="0" max="1" title="The long call\'s delta: the scan buys the call whose delta is nearest the middle of the range instead of the at-the-money call (live from tastytrade, else the model). Blank = at the money."')
+          : field(s, 'ivRankMin', 'IV rank min %') + field(s, 'ivRankMax', 'IV rank max %')}${field(s, 'minPop', 'Min PoP %')}
         ${field(s, 'minCredit', 'Min credit $', 'number', 'step="0.05"')}${field(s, 'maxDebit', 'Max debit $', 'number', 'step="0.05"')}${field(s, 'maxLoss', 'Max loss $')}
         ${field(s, 'minRR', 'Min reward/risk', 'number', 'step="0.05"')}${field(s, 'minAnnual', 'Min return/yr %', 'number', 'step="0.5"')}
         ${RANGE_MODE[s.template] ? (s.template === 'conversion' ? '' : field(s, 'minProtection', 'Min protection %', 'number', 'step="0.5"') + field(s, 'minExtrinsic', 'Min extrinsic $', 'number', 'step="0.05"'))

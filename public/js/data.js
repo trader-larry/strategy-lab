@@ -184,7 +184,7 @@ export async function scan(strategies, symbolsFor, onProgress = () => {}) {
     });
   }
   // "Short strike by delta": live Greeks for the strikes of each chosen expiration (one snapshot for all)
-  const greeks = await strikeGreeks(jobs.filter((j) => j.s.strikeMode === 'delta' && !isRange(j.s)), chains, prices, onProgress);
+  const greeks = await strikeGreeks(jobs.filter((j) => (j.s.strikeMode === 'delta' && !isRange(j.s)) || (isRsb(j.s) && (j.s.deltaMin != null || j.s.deltaMax != null))), chains, prices, onProgress);
   const items = [], skipped = [], rangeItems = [];
   for (const { s, sym } of jobs) {
     const ch = chains.get(sym), m = metrics[sym], S = prices.get(sym)?.last;
@@ -209,18 +209,29 @@ export async function scan(strategies, symbolsFor, onProgress = () => {}) {
       const ks = exp.strikes.filter((k) => live() ? k.call && k.put : true).sort((a, b) => a.strike - b.strike);
       if (ks.length < 4) { skip('not enough strikes'); continue; }
       const near = (x) => ks.reduce((b, k) => (Math.abs(k.strike - x) < Math.abs(b.strike - x) ? k : b), ks[0]);
-      const atm = near(S), target = s.shortCallAt === 'high3m' ? st.high3m : st.high52;
+      const iv = ivForExpiry(m, exp.date), T = yearsTo(exp.date), q = prices.get(sym) || {};
+      const target = s.shortCallAt === 'high3m' ? st.high3m : st.high52;
+      // long call: at the money, or with a delta range, the call whose delta is nearest the middle of it
+      // (tastytrade's live delta, else Black-Scholes at the expiration's IV)
+      let atm = near(S), callDelta = null;
+      if (s.deltaMin != null || s.deltaMax != null) {
+        const lo = s.deltaMin ?? 0, hi = s.deltaMax ?? 1, mid = (lo + hi) / 2;
+        const dOf = (k) => { const g = greeks.get(k.callStreamer)?.delta; return isFinite(g) ? g : iv > 0 ? bsDelta('C', S, k.strike, T, iv) : NaN; };
+        const ok = ks.filter((k) => k.strike < target).map((k) => ({ k, d: dOf(k) })).filter((x) => x.d >= lo - 1e-9 && x.d <= hi + 1e-9);
+        if (!ok.length) { skip(`no long call with delta ${lo.toFixed(2)}-${hi.toFixed(2)} under the ${s.shortCallAt === 'high3m' ? '3-month' : '52-week'} high`); continue; }
+        const best = ok.reduce((a, b) => (Math.abs(b.d - mid) < Math.abs(a.d - mid) ? b : a));
+        atm = best.k; callDelta = best.d;
+      }
       let up = near(target);
       if (!(up.strike > atm.strike)) up = ks.find((k) => k.strike > atm.strike);
       if (!up) { skip('no strike above the money for the short call'); continue; }
-      const iv = ivForExpiry(m, exp.date), T = yearsTo(exp.date), q = prices.get(sym) || {};
       // every put strike 3-60% under the price: the scan keeps the one whose credit lands nearest the target share
       const puts = ks.filter((k) => k.strike < S * 0.97 && k.strike > S * 0.4);
       if (!puts.length) { skip('no put strikes below the price'); continue; }
       for (const p of puts) {
         rangeItems.push({ s, symbol: sym, expiry: exp.date, dte: exp.dte, S, prevClose: q.prevClose, iv, T, em: iv > 0 ? expectedMove(S, iv, T) : null, scr,
           kill: st.atr ? S - (s.killAtr ?? 2) * st.atr : null,
-          legs: [{ type: 'C', strike: atm.strike, qty: 1, streamer: atm.callStreamer, symbol: atm.call }, { type: 'C', strike: up.strike, qty: -1, streamer: up.callStreamer, symbol: up.call },
+          legs: [{ type: 'C', strike: atm.strike, qty: 1, streamer: atm.callStreamer, symbol: atm.call, ...(callDelta != null ? { delta: callDelta } : {}) }, { type: 'C', strike: up.strike, qty: -1, streamer: up.callStreamer, symbol: up.call },
             { type: 'P', strike: p.strike, qty: -2, streamer: p.putStreamer, symbol: p.put }], fill: s.fill,
           ivRank: m?.ivRank ?? null, earnings: m?.earnings || null, multiplier: ch.multiplier || 100, chainSource: ch.source });
       }
@@ -358,6 +369,7 @@ async function strikeGreeks(jobs, chains, prices, onProgress) {
   return out;
 }
 
+const isRsb = (s) => s.template === 'put_financed_call_spread' && s.strikeMode === 'pfcs';
 const isRange = (s) => !!RANGE_MODE[s.template] && s.strikeMode === RANGE_MODE[s.template];
 
 // Price the range candidates (buy-write calls, short puts). With tastytrade: REST quotes (bid / ask / last / open interest /
@@ -394,7 +406,7 @@ async function priceRange(items, onProgress) {
         if (!(pq.ask > 0) || !(cq.bid > 0)) { it.drop = true; continue; }
       }
       let bad = false;
-      opts.forEach((l, i) => { const q = qs[i], p = at(l, q, it.fill); if (!(p > 0)) bad = true; Object.assign(l, { price: p, bid: q.bid, ask: q.ask }); });
+      opts.forEach((l, i) => { const q = qs[i], p = at(l, q, it.fill); if (!(p > 0)) bad = true; Object.assign(l, { price: p, bid: q.bid, ask: q.ask }); if (isFinite(q.delta) && q.delta != null) l.delta = q.delta; });
       if (bad) { it.drop = true; continue; }
       const one = opts.length === 1 ? qs[0] : null, mid = one && one.bid > 0 && one.ask > 0 ? (one.bid + one.ask) / 2 : null;
       Object.assign(it, {

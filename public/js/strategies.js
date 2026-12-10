@@ -90,7 +90,7 @@ export function defaultConversion() {
 // at the 52-week high, 2 puts at the strike whose credit is nearest 20% of the max profit. Kill: a close 2 ATR under entry.
 export const PFCS_RULES = { strikeMode: 'pfcs', dteMin: 250, dteMax: 800, dteTarget: 450, fill: 'mid',
   offHighMin: 3, offHighMax: 30, min5d: 0, vsBenchMin: null, benchmark: 'SPY', atrEmaMin: -1, atrEmaMax: 2.5, requireTurnUp: true,
-  shortCallAt: 'high52', creditShare: 0.2, putsAtSupport: false, maxDebit: 1, killAtr: 2, earnings: 'any', listAll: false };
+  shortCallAt: 'high52', creditShare: 0.2, putsAtSupport: false, deltaMin: 0.5, deltaMax: 0.6, ivRankMin: null, ivRankMax: null, maxDebit: 1, killAtr: 2, earnings: 'any', listAll: false };
 export function defaultPfcs() {
   return newStrategy({ id: 'sdef8', name: 'RSB (Ratio Super Bull)', template: 'put_financed_call_spread', ...PFCS_RULES,
     notes: 'Stocks off their highs that have turned up: +1 ATM call, -1 call at the 52-week high, -2 puts for about a 20% credit, LEAP expiration.' });
@@ -264,8 +264,9 @@ export function evaluate(s, ctx) {
   if (s.template === 'conversion' && s.minExcess != null && s.minExcess !== '' && !(idea.conv?.excess >= s.minExcess))
     fails.push(`vs risk-free ${idea.conv ? idea.conv.excess.toFixed(2) : '-'} < ${s.minExcess} pts`);
   const ivr = ctx.ivRank;
-  if (s.ivRankMin != null && !(ivr >= s.ivRankMin)) fails.push(ivr == null ? 'no IV rank' : `IV rank ${(ivr * 100).toFixed(0)} < ${(s.ivRankMin * 100).toFixed(0)}`);
-  if (s.ivRankMax != null && !(ivr <= s.ivRankMax)) fails.push(ivr == null ? 'no IV rank' : `IV rank ${(ivr * 100).toFixed(0)} > ${(s.ivRankMax * 100).toFixed(0)}`);
+  const noIvr = s.template === 'put_financed_call_spread' && s.strikeMode === 'pfcs';   // RSB picks its long call by delta instead
+  if (!noIvr && s.ivRankMin != null && !(ivr >= s.ivRankMin)) fails.push(ivr == null ? 'no IV rank' : `IV rank ${(ivr * 100).toFixed(0)} < ${(s.ivRankMin * 100).toFixed(0)}`);
+  if (!noIvr && s.ivRankMax != null && !(ivr <= s.ivRankMax)) fails.push(ivr == null ? 'no IV rank' : `IV rank ${(ivr * 100).toFixed(0)} > ${(s.ivRankMax * 100).toFixed(0)}`);
   if (s.minPop != null && !(idea.pop >= s.minPop)) fails.push(`PoP ${(idea.pop * 100).toFixed(0)}% < ${(s.minPop * 100).toFixed(0)}%`);
   if (s.minCredit != null && !(idea.credit >= s.minCredit)) fails.push(`credit ${idea.credit.toFixed(2)} < ${s.minCredit}`);
   if (s.maxDebit != null && idea.debit > s.maxDebit) fails.push(`debit ${idea.debit.toFixed(2)} > ${s.maxDebit}`);
