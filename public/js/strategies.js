@@ -5,6 +5,7 @@ import { analyze } from './math.js';
 //  atm  = strike nearest the price
 //  up   = strike nearest price + EM x emMult      dn = strike nearest price - EM x emMult
 //  wing = `wing` strikes further out than the short strike
+// or, with strikeMode 'delta', up / dn = the strike whose delta (|delta| for puts) is nearest targetDelta
 export const TEMPLATES = {
   long_call:        { name: 'Call', dir: 'bullish', legs: [['+', 'C', 'atm']] },
   call_debit_spread:{ name: 'Call Spread', dir: 'bullish', legs: [['+', 'C', 'atm'], ['-', 'C', 'up']] },
@@ -35,7 +36,7 @@ export function newStrategy(over = {}) {
   return {
     id: 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
     name: 'New strategy', template: 'bull_put_spread', enabled: true, symbols: '',
-    dteMin: 21, dteMax: 45, dteTarget: 30, emMult: 1, wing: 1, fill: 'mid', strikeMode: 'em', strikePct: 10,
+    dteMin: 21, dteMax: 45, dteTarget: 30, emMult: 1, wing: 1, fill: 'mid', strikeMode: 'em', strikePct: 10, targetDelta: 0.3,
     ivRankMin: null, ivRankMax: null, minPop: null, minCredit: null, maxDebit: null, maxLoss: null, minRR: null,
     minAnnual: null, minProtection: null, minExtrinsic: null, minOI: null, minVol: null, maxDelta: null, itmMin: 10, itmMax: 30, otmMin: 10, otmMax: 30, listAll: true,
     earnings: 'any', autoTrack: false, notes: '', ...over,
@@ -116,7 +117,8 @@ export function pickExpiration(chain, s) {
 }
 
 // Concrete legs for a template: [{ type, strike, qty, streamer }] or { error }
-export function buildLegs(templateId, exp, S, em, { emMult = 1, wing = 1, strikeMode = 'em', strikePct = 10, itmMin = 10, itmMax = 30, otmMin = 10, otmMax = 30 } = {}) {
+// deltaOf(strikeRow, 'C'|'P') -> delta, needed for strikeMode 'delta'
+export function buildLegs(templateId, exp, S, em, { emMult = 1, wing = 1, strikeMode = 'em', strikePct = 10, itmMin = 10, itmMax = 30, otmMin = 10, otmMax = 30, targetDelta = 0.3 } = {}, deltaOf = null) {
   const t = TEMPLATES[templateId];
   if (!t) return { error: 'unknown template' };
   const ks = exp.strikes;
@@ -127,6 +129,25 @@ export function buildLegs(templateId, exp, S, em, { emMult = 1, wing = 1, strike
   const dist = strikeMode === 'pct' ? S * (strikePct || 0) / 100 : strikeMode === 'itm' ? S * ((itmMin ?? 10) + (itmMax ?? 30)) / 200
     : strikeMode === 'otm' ? S * ((otmMin ?? 10) + (otmMax ?? 30)) / 200 : em * emMult;
   let up = nearest(S + dist), dn = nearest(S - dist);
+  if (strikeMode === 'delta') {
+    if (!deltaOf) return { error: 'no deltas' };
+    // the option type the template uses at each side (a buy-write's short call sits on the low side)
+    const typeAt = (side) => t.legs.find((l) => l[2] === side || l[2].startsWith(side))?.[1];
+    const want = Math.abs(targetDelta ?? 0.3);
+    const pick = (side) => {
+      const type = typeAt(side); if (!type) return side === 'up' ? up : dn;
+      let best = -1, bd = Infinity;
+      ks.forEach((k, i) => {
+        if (side === 'up' ? i <= atm : i >= atm) return;
+        const d = deltaOf(k, type);
+        if (d == null || !isFinite(d)) return;
+        const off = Math.abs(Math.abs(d) - want);
+        if (off < bd) { bd = off; best = i; }
+      });
+      return best < 0 ? (side === 'up' ? up : dn) : best;
+    };
+    up = pick('up'); dn = pick('dn');
+  }
   if (up <= atm) up = Math.min(ks.length - 1, atm + 1);
   if (dn >= atm) dn = Math.max(0, atm - 1);
   const w = Math.max(1, Math.round(wing));
@@ -137,7 +158,9 @@ export function buildLegs(templateId, exp, S, em, { emMult = 1, wing = 1, strike
     const i = idx[where];
     if (i < 0 || i >= ks.length) return { error: 'not enough strikes' };
     const k = ks[i];
-    legs.push({ type, strike: k.strike, qty: (side === '+' ? 1 : -1) * mult, streamer: type === 'C' ? k.callStreamer : k.putStreamer, symbol: type === 'C' ? k.call : k.put });
+    const leg = { type, strike: k.strike, qty: (side === '+' ? 1 : -1) * mult, streamer: type === 'C' ? k.callStreamer : k.putStreamer, symbol: type === 'C' ? k.call : k.put };
+    if (deltaOf) { const d = deltaOf(k, type); if (d != null && isFinite(d)) leg.delta = d; }
+    legs.push(leg);
   }
   if (new Set(legs.map((l) => l.type + l.strike + l.qty)).size !== legs.length) return { error: 'strikes overlap' };
   return { legs };
