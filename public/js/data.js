@@ -221,7 +221,7 @@ export async function scan(strategies, symbolsFor, onProgress = () => {}) {
         rangeItems.push({ s, symbol: sym, expiry: exp.date, dte: exp.dte, S, prevClose: q.prevClose, iv, T, em: iv > 0 ? expectedMove(S, iv, T) : null, scr,
           kill: st.atr ? S - (s.killAtr ?? 2) * st.atr : null,
           legs: [{ type: 'C', strike: atm.strike, qty: 1, streamer: atm.callStreamer, symbol: atm.call }, { type: 'C', strike: up.strike, qty: -1, streamer: up.callStreamer, symbol: up.call },
-            { type: 'P', strike: p.strike, qty: -2, streamer: p.putStreamer, symbol: p.put }], fill: s.fill,
+            { type: 'P', strike: p.strike, qty: -2, streamer: p.putStreamer, symbol: p.put, delta: iv > 0 ? bsDelta('P', S, p.strike, T, iv) : null }], fill: s.fill,
           ivRank: m?.ivRank ?? null, earnings: m?.earnings || null, multiplier: ch.multiplier || 100, chainSource: ch.source });
       }
       continue;
@@ -324,6 +324,10 @@ export async function scan(strategies, symbolsFor, onProgress = () => {}) {
     if (i.s.template !== 'put_financed_call_spread' || i.s.strikeMode !== 'pfcs') continue;
     const put = i.legs.find((l) => l.type === 'P');
     if (i.s.putsAtSupport && i.scr && put.strike > i.scr.low52) i.fails.push(`puts ${put.strike} over the 52w low ${i.scr.low52.toFixed(2)}`);
+    // the short puts' delta (blank min / max = no limit)
+    const pd = put.delta != null && isFinite(put.delta) ? Math.abs(put.delta) : null, dMin = i.s.deltaMin, dMax = i.s.deltaMax;
+    if (dMin != null && !(pd >= dMin)) i.fails.push(pd == null ? 'no put delta' : `put delta ${pd.toFixed(2)} < ${dMin}`);
+    if (dMax != null && !(pd <= dMax)) i.fails.push(pd == null ? 'no put delta' : `put delta ${pd.toFixed(2)} > ${dMax}`);
     const key = i.strategyId + '|' + i.symbol, cur = rsbBest.get(key), d = (x) => (x.share == null ? 9 : Math.abs(x.share - (x.s.creditShare ?? 0.2)));
     if (!cur || (cur.fails.length > 0 && !i.fails.length) || (!!cur.fails.length === !!i.fails.length && d(i) < d(cur))) rsbBest.set(key, i);
   }
@@ -394,7 +398,7 @@ async function priceRange(items, onProgress) {
         if (!(pq.ask > 0) || !(cq.bid > 0)) { it.drop = true; continue; }
       }
       let bad = false;
-      opts.forEach((l, i) => { const q = qs[i], p = at(l, q, it.fill); if (!(p > 0)) bad = true; Object.assign(l, { price: p, bid: q.bid, ask: q.ask }); });
+      opts.forEach((l, i) => { const q = qs[i], p = at(l, q, it.fill); if (!(p > 0)) bad = true; Object.assign(l, { price: p, bid: q.bid, ask: q.ask }); if (isFinite(q.delta) && q.delta != null) l.delta = q.delta; });
       if (bad) { it.drop = true; continue; }
       const one = opts.length === 1 ? qs[0] : null, mid = one && one.bid > 0 && one.ask > 0 ? (one.bid + one.ask) / 2 : null;
       Object.assign(it, {
