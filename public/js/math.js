@@ -15,6 +15,13 @@ export function bsPrice(type, S, K, T, iv) {
   return type === 'C' ? S * ncdf(d1) - K * ncdf(d2) : K * ncdf(-d2) - S * ncdf(-d1);
 }
 
+// Black-Scholes delta (no rates or dividends): call 0..1, put -1..0
+export function bsDelta(type, S, K, T, iv) {
+  if (!(T > 0) || !(iv > 0)) return type === 'C' ? (S > K ? 1 : 0) : (S < K ? -1 : 0);
+  const v = iv * Math.sqrt(T), d1 = (Math.log(S / K) + v * v / 2) / v;
+  return type === 'C' ? ncdf(d1) : ncdf(d1) - 1;
+}
+
 // "2026-12-31" -> unix ms of 4:00 PM New York that day (when most options stop trading)
 export function expiryTime(date) {
   const [y, m, d] = date.split('-').map(Number);

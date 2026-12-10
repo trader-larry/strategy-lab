@@ -263,7 +263,7 @@ function renderScan() {
     for (const it of rows) {
       const tr = document.createElement('tr'); tr._it = it; if (it.fails.length) tr.className = 'fail';
       const earnIn = it.earnings?.date && it.earnings.date <= it.expiry;
-      tr.innerHTML = `<td><b>${esc(it.symbol)}</b></td><td class="num">${px(it.S)}</td><td>${day(it.expiry)} <span class="muted">${it.dte}d</span></td><td>${esc(legsText(it.legs))}</td>
+      tr.innerHTML = `<td><b>${esc(it.symbol)}</b></td><td class="num">${px(it.S)}</td><td>${day(it.expiry)} <span class="muted">${it.dte}d</span></td><td title="${it.legs.some((l) => l.delta != null) ? esc('Delta: ' + it.legs.filter((l) => l.delta != null).map((l) => `${l.strike}${l.type} ${Math.abs(l.delta).toFixed(2)}`).join(', ') + (it.deltaSource === 'model' ? ' (model)' : '')) : ''}">${esc(legsText(it.legs))}${it.delta != null ? ` <span class="muted small">Δ${Math.abs(it.delta).toFixed(2)}</span>` : ''}</td>
         <td class="num">${it.net < 0 ? px(-it.net) + ' cr' : px(it.net) + ' db'}</td><td class="num down">${it.maxLoss == null ? 'Uncapped' : money(it.maxLoss)}</td>
         <td class="num up">${it.maxGain == null ? 'Uncapped' : money(it.maxGain)}</td><td class="num"><b>${pct(it.pop)}</b></td><td class="num">${it.rr == null ? '—' : it.rr.toFixed(2)}</td><td class="num" title="${it.protection != null ? `Protection ${pct(it.protection, 1)} · extrinsic ${px(it.extrinsic)}` : ''}">${pct(it.annual, 1)}</td>
         <td class="num">${it.breakevens.map((b) => b.toFixed(2)).join(' / ')}</td><td class="num">${pct(it.iv)}</td><td class="num">${pct(it.ivRank)}</td>
@@ -460,7 +460,7 @@ function stSummary(s) {
   const strikes = s.template === 'put_financed_call_spread' && s.strikeMode === 'pfcs' ? `${s.offHighMin ?? 0}-${s.offHighMax ?? 100}% off high${s.requireTurnUp !== false ? ', turned up' : ''} · credit ≈${Math.round((s.creditShare ?? 0.2) * 100)}% of max`
     : isRangeMode(s) && s.template === 'conversion' ? `strikes ±${s.convPct ?? 15}%${s.itmOnly !== false ? ', ITM only' : ''} · ${s.funding === 'margin' ? 'margin' : 'cash'}`
     : isRangeMode(s) ? (s.template === 'buy_write' ? `${s.itmMin ?? 10}-${s.itmMax ?? 30}% ITM` : `${s.otmMin ?? 10}-${s.otmMax ?? 30}% OTM`)
-    : s.strikeMode === 'pct' ? `${s.strikePct}% from price` : `${s.emMult}× EM`;
+    : s.strikeMode === 'pct' ? `${s.strikePct}% from price` : s.strikeMode === 'delta' ? `${(s.targetDelta ?? 0.3).toFixed(2)} delta` : `${s.emMult}× EM`;
   return `${esc(t?.name || s.template)} · ${esc(wl)} · ${s.dteMin}-${s.dteMax} DTE · ${strikes}${s.enabled ? '' : ' · off'}`;
 }
 function renderStrategies() {
@@ -479,7 +479,7 @@ function renderStrategies() {
       <label class="two ${s.watchlist === 'custom' ? '' : 'hidden'}">Custom symbols<input type="text" data-k="symbols" value="${esc(s.symbols)}" placeholder="e.g. SPY QQQ IWM"></label>
       <fieldset><legend>Expiration and strikes</legend>
         ${field(s, 'dteMin', 'Min DTE')}${field(s, 'dteMax', 'Max DTE')}${field(s, 'dteTarget', 'Target DTE')}
-        <label>Short strike by<select data-k="strikeMode">${[['em', 'Expected move'], ['pct', '% from price'], ...(s.template === 'buy_write' ? [['itm', '% in the money range']] : s.template === 'short_put' ? [['otm', '% out of the money range']] : s.template === 'conversion' ? [['conv', 'Every strike within ±% of price']] : s.template === 'put_financed_call_spread' ? [['pfcs', 'RSB screen + rules']] : [])].map(([v, t]) => `<option value="${v}" ${(s.strikeMode || 'em') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+        <label>Short strike by<select data-k="strikeMode">${[['em', 'Expected move'], ['pct', '% from price'], ...(s.template === 'conversion' ? [] : [['delta', 'Delta']]), ...(s.template === 'buy_write' ? [['itm', '% in the money range']] : s.template === 'short_put' ? [['otm', '% out of the money range']] : s.template === 'conversion' ? [['conv', 'Every strike within ±% of price']] : s.template === 'put_financed_call_spread' ? [['pfcs', 'RSB screen + rules']] : [])].map(([v, t]) => `<option value="${v}" ${(s.strikeMode || 'em') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
         ${s.template === 'put_financed_call_spread' && s.strikeMode === 'pfcs' ? `<label>Short call at<select data-k="shortCallAt">${[['high52', '52-week high'], ['high3m', '3-month high']].map(([v, t]) => `<option value="${v}" ${(s.shortCallAt || 'high52') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`
             + field(s, 'creditShare', 'Target credit % of max', 'number', 'step="1" min="0"')
             + `<label class="check" title="Only put strikes at or under the 52-week low"><input type="checkbox" data-k="putsAtSupport" ${s.putsAtSupport ? 'checked' : ''}> Puts at support</label>`
@@ -487,7 +487,8 @@ function renderStrategies() {
             + `<label class="check" title="Only strikes at or below the stock price (the call you sell is in the money)"><input type="checkbox" data-k="itmOnly" ${s.itmOnly !== false ? 'checked' : ''}> ITM only</label>`
           : isRangeMode(s) && s.template === 'buy_write' ? field(s, 'itmMin', 'Min % ITM', 'number', 'step="1" min="0"') + field(s, 'itmMax', 'Max % ITM', 'number', 'step="1" min="0"')
           : isRangeMode(s) ? field(s, 'otmMin', 'Min % OTM', 'number', 'step="1" min="0"') + field(s, 'otmMax', 'Max % OTM', 'number', 'step="1" min="0"')
-          : s.strikeMode === 'pct' ? field(s, 'strikePct', '% from price', 'number', 'step="0.5" min="0"') : field(s, 'emMult', 'Short strike × EM', 'number', 'step="0.05" min="0.1"')}
+          : s.strikeMode === 'pct' ? field(s, 'strikePct', '% from price', 'number', 'step="0.5" min="0"')
+          : s.strikeMode === 'delta' ? field({ ...s, targetDelta: s.targetDelta ?? 0.3 }, 'targetDelta', 'Target delta', 'number', `step="0.01" min="0.01" max="0.99" title="${s.template === 'buy_write' ? 'The short call\'s delta, e.g. 0.80 for a deep in-the-money call' : 'The short option\'s delta, without the sign (0.30 = a 30-delta put or call)'}"`) : field(s, 'emMult', 'Short strike × EM', 'number', 'step="0.05" min="0.1"')}
         ${TEMPLATES[s.template]?.legs.some((l) => l[2].includes('wing')) ? field(s, 'wing', 'Wing (strikes)', 'number', 'step="1" min="1"') : ''}
         <label>Earnings<select data-k="earnings">${[['any', 'Any'], ['avoid', 'Avoid before expiry'], ['only', 'Only with earnings']].map(([v, t]) => `<option value="${v}" ${s.earnings === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
       </fieldset>

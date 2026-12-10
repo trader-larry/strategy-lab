@@ -2,7 +2,7 @@
 // live from tastytrade (REST via the local server + DXLink) or modeled from free data.
 import { DxLink } from './dxlink.js';
 import { stockStats } from './screen.js';
-import { bsPrice, yearsTo, ivForExpiry, expectedMove, payoffAt, expiryTime } from './math.js';
+import { bsPrice, bsDelta, yearsTo, ivForExpiry, expectedMove, payoffAt, expiryTime } from './math.js';
 import { TEMPLATES, RANGE_MODE, pickExpiration, buildLegs, evaluate, legPrice } from './strategies.js';
 
 export let status = { mode: 'free' };
@@ -183,6 +183,8 @@ export async function scan(strategies, symbolsFor, onProgress = () => {}) {
       onProgress(`Loading daily bars… ${++k}/${need.length}`);
     });
   }
+  // "Short strike by delta": live Greeks for the strikes of each chosen expiration (one snapshot for all)
+  const greeks = await strikeGreeks(jobs.filter((j) => j.s.strikeMode === 'delta' && !isRange(j.s)), chains, prices, onProgress);
   const items = [], skipped = [], rangeItems = [];
   for (const { s, sym } of jobs) {
     const ch = chains.get(sym), m = metrics[sym], S = prices.get(sym)?.last;
@@ -276,9 +278,21 @@ export async function scan(strategies, symbolsFor, onProgress = () => {}) {
     const iv = ivForExpiry(m, exp.date);
     if (!(iv > 0)) { skip('no implied volatility'); continue; }
     const T = yearsTo(exp.date), em = expectedMove(S, iv, T);
-    const b = buildLegs(s.template, exp, S, em, s);
+    // delta: tastytrade's live delta when there is one, else Black-Scholes at the expiration's IV
+    let deltaOf = null, deltaSrc = null;
+    if (s.strikeMode === 'delta') {
+      deltaSrc = new Set();
+      deltaOf = (k, type) => {
+        const g = greeks.get(type === 'C' ? k.callStreamer : k.putStreamer)?.delta;
+        if (isFinite(g)) { deltaSrc.add('live'); return g; }
+        deltaSrc.add('model'); return bsDelta(type, S, k.strike, T, iv);
+      };
+    }
+    const b = buildLegs(s.template, exp, S, em, s, deltaOf);
     if (b.error) { skip(b.error); continue; }
-    items.push({ s, symbol: sym, expiry: exp.date, dte: exp.dte, S, prevClose: prices.get(sym)?.prevClose, iv, T, em, legs: b.legs, fill: s.fill,
+    // the short option's delta (the scanner's Delta column)
+    const shortLeg = s.strikeMode === 'delta' ? b.legs.find((l) => l.type !== 'S' && l.qty < 0 && l.delta != null) : null;
+    items.push({ delta: shortLeg?.delta ?? null, deltaSource: deltaSrc ? (deltaSrc.has('live') ? 'live' : 'model') : null, s, symbol: sym, expiry: exp.date, dte: exp.dte, S, prevClose: prices.get(sym)?.prevClose, iv, T, em, legs: b.legs, fill: s.fill,
       ivRank: m?.ivRank ?? null, earnings: m?.earnings || null, multiplier: ch.multiplier || 100, chainSource: ch.source });
   }
   onProgress(`Pricing ${items.length + rangeItems.length} ideas…`);
@@ -307,6 +321,33 @@ export async function scan(strategies, symbolsFor, onProgress = () => {}) {
   }
   ideas = ideas.filter((i) => !(i.s.template === 'put_financed_call_spread' && i.s.strikeMode === 'pfcs') || rsbBest.get(i.strategyId + '|' + i.symbol) === i);
   return { ideas, skipped };
+}
+
+// Live deltas (DXLink Greeks) for every call and put within 50% of the price in each delta job's expiration.
+// Returns Map(streamer -> { delta }); empty without a tastytrade login (the model's delta is used then).
+async function strikeGreeks(jobs, chains, prices, onProgress) {
+  const out = new Map();
+  if (!live() || !jobs.length) return out;
+  const want = new Set();
+  for (const { s, sym } of jobs) {
+    const ch = chains.get(sym), S = prices.get(sym)?.last;
+    if (!ch || ch.error || !S) continue;
+    const exp = pickExpiration(ch, s);
+    for (const k of exp?.strikes || []) {
+      if (Math.abs(k.strike - S) / S > 0.5) continue;
+      if (k.callStreamer) want.add(k.callStreamer);
+      if (k.putStreamer) want.add(k.putStreamer);
+    }
+  }
+  const list = [...want];
+  for (let i = 0; i < list.length; i += 400) {
+    onProgress(`Loading deltas… ${Math.min(list.length, i + 400)}/${list.length}`);
+    try {
+      const part = await dx.snapshot(list.slice(i, i + 400).map((x) => ({ symbol: x, kind: 'option' })), 8000);
+      for (const [k, v] of part) if (isFinite(v.delta)) out.set(k, { delta: v.delta });
+    } catch (e) { console.warn('DXLink Greeks snapshot failed', e); break; }
+  }
+  return out;
 }
 
 const isRange = (s) => !!RANGE_MODE[s.template] && s.strikeMode === RANGE_MODE[s.template];
