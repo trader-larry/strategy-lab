@@ -50,9 +50,9 @@ function trackIdea(it, auto = false) {
     id: 'i' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), createdAt: new Date().toISOString(), auto,
     strategyId: it.strategyId, strategyName: it.strategyName, template: it.template, symbol: it.symbol, expiry: it.expiry, dteAtEntry: it.dte,
     multiplier: it.multiplier || 100,
-    legs: it.legs.map((l) => ({ type: l.type, strike: l.strike, qty: l.qty, streamer: l.streamer, symbol: l.symbol, price: l.price, bid: l.bid, ask: l.ask })),
+    legs: it.legs.map((l) => ({ type: l.type, strike: l.strike, qty: l.qty, streamer: l.streamer, symbol: l.symbol, price: l.price, bid: l.bid, ask: l.ask, ...(l.delta != null ? { delta: l.delta } : {}) })),
     entry: { S: it.S, net: it.net, credit: it.credit, debit: it.debit, iv: it.iv, em: it.em, ivRank: it.ivRank, pop: it.pop, maxGain: it.maxGain, maxLoss: it.maxLoss, annual: it.annual, protection: it.protection, extrinsic: it.extrinsic,
-      breakevens: it.breakevens, rr: it.rr, priceSource: it.priceSource },
+      breakevens: it.breakevens, rr: it.rr, priceSource: it.priceSource, delta: it.delta ?? null, deltaSource: it.deltaSource ?? null },
     earnings: it.earnings, status: 'open', marks: [], result: null, notes: '',
   });
   save('ideas');

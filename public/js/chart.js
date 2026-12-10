@@ -77,7 +77,7 @@ function renderHead() {
   $('#chart-head').innerHTML = `
     <div class="ch-title"><b>${esc(it.symbol)}</b> <b class="ch-px" title="${last?.S ? 'Price at the last mark' : 'Price when the idea was built'}">$${(last?.S ?? it.S).toFixed(2)}</b> <span>${esc(it.strategyName || t.name)}</span> <span class="tag ${t.dir}">${esc(t.name)}</span>
       ${it.priceSource ? `<span class="tag ${it.priceSource}">${esc(it.priceSource)}</span>` : ''}</div>
-    <div class="ch-legs">${esc(legsText(it.legs))} · ${dayYear(it.expiry)} · ${price}${locked ? '' : ` · breakeven ${be}`}</div>
+    <div class="ch-legs">${esc(legsText(it.legs))} · ${dayYear(it.expiry)} · ${price}${locked ? '' : ` · breakeven ${be}`}${it.delta != null && isFinite(it.delta) ? ` · <span title="The short option's delta when the idea was built${it.deltaSource === 'model' ? ' (model, no live Greeks)' : ''}">short delta ${Math.abs(Number(it.delta)).toFixed(2)}${it.deltaSource === 'model' ? ' (model)' : ''}</span>` : ''}</div>
     <div class="ch-stats">
       <div><b class="${it.maxLoss == null || it.maxLoss >= 0.5 ? 'down' : ''}">${it.maxLoss == null ? 'Uncapped' : '$' + Math.round(it.maxLoss).toLocaleString()}</b><span>Max loss</span></div>
       <div><b class="up">${it.maxGain == null ? 'Uncapped' : '$' + Math.round(it.maxGain).toLocaleString()}</b><span>Max gain</span></div>
