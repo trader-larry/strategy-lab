@@ -32,17 +32,27 @@ it reads market data only.
 - **Strategies**: saved sets of criteria: the trade (call, call spread, bull put spread, put, put spread,
   bear call spread, iron condor, iron butterfly, long straddle, DITM buy-write), DTE range, short strike as a multiple of the
   expected move, wing width, IV rank range, minimum PoP, credit, reward/risk, max loss and earnings rules.
-- **Watchlists**: as many as you like (Scanner tab). Each strategy scans its own watchlist, or custom symbols.
+- **Watchlist sidebar**: on every tab. Your own lists (add symbols, × to remove, rename, delete) plus tastytrade's
+  public **Tasty Hourly Top Equities** list, with a filter for liquidity, volume, price and market cap. Columns:
+  last, change %, IV rank and IVX, sortable by clicking a header. Click a symbol to load it into the tab you're on
+  (the Scanner's one-symbol box, Overview, Quick Ideas or the calculator); Ctrl+click on the Scanner also runs the scan.
+  Drag the sidebar's right edge to resize it (double-click resets), « or Ctrl+B hides it.
+  Each strategy scans its own watchlist, or custom symbols.
+- **Overview**: one symbol at a glance: daily chart (SMA 50/200, volume, MACD, RSI, volume profile), next earnings and
+  dividend, IV and expected move by expiration, volatility, price and 52-week range, company data, headlines,
+  and your open tracked ideas on it. "Scan with" runs any strategy on the symbol.
 - **Scanner**: runs every enabled strategy (or one strategy you pick, even if it's turned off) over each
-  strategy's own watchlist, a watchlist you pick, or a single symbol. Lists the ideas that pass and, if you
-  like, the ones that missed and why.
+  strategy's own watchlist, a watchlist you pick, the tastytrade hourly list (after the sidebar's filter), or a single
+  symbol. With one strategy picked, its criteria show read-only above the results. Lists the ideas that pass and,
+  if you like, the ones that missed and why.
 - **Chart**: click any idea (Quick Ideas card, scanner row or tracked idea) to see it on a chart: price
   history, the expected-move cone to expiration, green/red profit and loss zones, breakevens, strikes and
   earnings. Drag the point on the right to read the profit or loss at expiration for any price.
 - **Idea Tracker**: every idea you track is logged with its entry prices, re-priced when you update marks
   (automatically once a day when the app opens), and settled at the close on expiration day. The summary
   shows each strategy's win rate, P&L, and average PoP at entry, so you can see which strategies hold up.
-  Strategies can auto-track every idea that passes a scan.
+  Strategies can auto-track every idea that passes a scan. Open / Closed / All buttons filter the list;
+  Close marks an idea at today's prices and moves it to Closed (Reopen undoes it), so nothing has to be deleted.
 
 ## Run it
 
@@ -89,6 +99,9 @@ if you care about your idea history.
 
 MIT, see [LICENSE](LICENSE).
 
+The Overview chart uses TradingView Lightweight Charts™ (Apache 2.0, copyright TradingView, Inc.), kept in
+`public/vendor/` with its license so it works offline.
+
 ## Code
 
 - `server.js`: local server. tastytrade OAuth, quote token, Yahoo and expected-move code copied from
@@ -98,5 +111,7 @@ MIT, see [LICENSE](LICENSE).
 - `public/js/strategies.js`: trade templates, strike picking and filters.
 - `public/js/data.js`: scanner, Quick Ideas and tracker marking.
 - `public/js/chart.js`: the idea chart (SVG).
+- `public/js/sidebar.js`: the watchlist sidebar (`/api/wl-quotes`, `/api/public-watchlist`).
+- `public/js/overview.js`: the Overview tab (`/api/overview`, `/api/ohlc`, `/api/news`).
 - `public/js/app.js`: the UI.
 
