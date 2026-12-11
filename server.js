@@ -459,6 +459,162 @@ async function metrics(symbols) {
   return out;
 }
 
+// ---------------- Strategy Lab: watchlist sidebar and Symbol Overview ----------------
+const isLive = () => isConfigured() && !lastError;
+const numOrNull = (v) => { if (v === null || v === undefined || v === '') return null; const n = Number(v); return isFinite(n) ? n : null; };
+const firstNum = (o, ...keys) => { for (const k of keys) { const v = numOrNull(o?.[k]); if (v !== null) return v; } return null; };
+
+// A tastytrade public watchlist (e.g. "Tasty Hourly Top Equities"), matched by name ignoring case and spaces.
+// The list changes hourly, so it is cached 5 minutes. Answer: { name, symbols: [...] }
+const publicCache = new Map(); // wanted name -> { at, data }
+const normName = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+async function publicWatchlist(name) {
+  if (!isLive()) throw new Error('Needs your tastytrade login (Settings)');
+  const hit = publicCache.get(name);
+  if (hit && Date.now() - hit.at < 300e3) return hit.data;
+  const want = normName(name);
+  const items = (await tt('/public-watchlists')).items || [];
+  const match = items.find((w) => normName(w.name) === want) || items.find((w) => normName(w.name).includes(want));
+  if (!match) throw new Error(`tastytrade has no public watchlist named "${name}"`);
+  let entries = match['watchlist-entries'];
+  if (!entries?.length) entries = (await tt(`/public-watchlists/${encodeURIComponent(match.name)}`))['watchlist-entries'] || [];
+  const data = { name: match.name, symbols: entries.map((e) => String(e.symbol || '').toUpperCase()).filter(Boolean) };
+  publicCache.set(name, { at: Date.now(), data });
+  return data;
+}
+
+// Raw tastytrade market-metrics items, cached 5 minutes (IV rank barely moves intraday)
+const rawMetricsCache = new Map(); // symbol -> { at, item }
+async function rawMetrics(symbols) {
+  const stale = symbols.filter((s) => !(Date.now() - (rawMetricsCache.get(s)?.at || 0) < 300e3));
+  for (let i = 0; i < stale.length; i += 50) {
+    const batch = stale.slice(i, i + 50);
+    const items = (await tt(`/market-metrics?symbols=${batch.map(encodeURIComponent).join(',')}`)).items || [];
+    for (const s of batch) rawMetricsCache.set(s, { at: Date.now(), item: {} });
+    for (const it of items) rawMetricsCache.set(String(it.symbol || '').toUpperCase(), { at: Date.now(), item: it });
+  }
+  return Object.fromEntries(symbols.map((s) => [s, rawMetricsCache.get(s)?.item || {}]));
+}
+// Raw tastytrade quotes (market-data/by-type), 100 symbols a call. Symbols it doesn't know as stocks are tried as indexes.
+async function rawQuotes(symbols) {
+  const out = {};
+  const ask = async (type, list) => {
+    for (let i = 0; i < list.length; i += 100) {
+      const batch = list.slice(i, i + 100);
+      const items = (await tt(`/market-data/by-type?${type}=${batch.map(encodeURIComponent).join(',')}`)).items || [];
+      for (const it of items) out[String(it.symbol || '').toUpperCase()] = it;
+    }
+  };
+  await ask('equity', symbols);
+  const missing = symbols.filter((s) => !out[s]);
+  if (missing.length) await ask('index', missing).catch(() => {});
+  return out;
+}
+
+// IV of the expiration nearest 30 days out (at least 7 days), from the per-expiration IVs
+function iv30Of(m) {
+  const today = ymd(Math.floor(Date.now() / 1000), 'America/New_York');
+  let best = null, iv = null;
+  for (const e of m['option-expiration-implied-volatilities'] || []) {
+    const v = Number(e['implied-volatility']), d = e['expiration-date'];
+    if (!(v > 0) || !d || d < today) continue;
+    const dte = Math.round((Date.parse(d) - Date.parse(today)) / 864e5);
+    if (dte < 7) continue;
+    if (best === null || Math.abs(dte - 30) < best) { best = Math.abs(dte - 30); iv = v; }
+  }
+  return iv;
+}
+
+// Watchlist rows: last, change %, volume, IV rank, IVX, IV30, liquidity and market cap.
+// Without a login: Yahoo prices only (no IV numbers).
+async function watchlistQuotes(symbols) {
+  symbols = [...new Set(symbols.map((s) => String(s).trim().toUpperCase()).filter(Boolean))].slice(0, 500);
+  if (isLive()) {
+    const [q, m] = await Promise.all([rawQuotes(symbols), rawMetrics(symbols).catch(() => ({}))]);
+    const rows = symbols.map((s) => {
+      const Q = q[s] || {}, M = m[s] || {};
+      const last = firstNum(Q, 'last', 'mark', 'mid'), prev = firstNum(Q, 'prev-close', 'previous-close');
+      const ivx = firstNum(M, 'implied-volatility-index'), iv30 = iv30Of(M);
+      return { symbol: s, last, prevClose: prev, changePct: last && prev ? (last - prev) / prev * 100 : null, volume: firstNum(Q, 'volume', 'day-volume'),
+        ivr: (() => { const v = firstNum(M, 'implied-volatility-index-rank', 'tw-implied-volatility-index-rank'); return v == null ? null : v > 1.5 ? v : v * 100; })(),
+        ivx: ivx == null ? null : ivx * 100, iv30: iv30 == null ? null : iv30 * 100,
+        liquidity: firstNum(M, 'liquidity-rating'), marketCap: firstNum(M, 'market-cap') };
+    });
+    return { source: 'tastytrade', rows };
+  }
+  const rows = [];
+  for (let i = 0; i < symbols.length; i += 6) {
+    rows.push(...await Promise.all(symbols.slice(i, i + 6).map(async (s) => {
+      const y = await yfQuote(s).catch(() => ({}));
+      const last = y.last ?? null, prev = y.prevClose ?? null;
+      return { symbol: s, last, prevClose: prev, changePct: last && prev ? (last - prev) / prev * 100 : null, volume: y.volume ?? null,
+        ivr: null, ivx: null, iv30: null, liquidity: null, marketCap: null };
+    })));
+  }
+  return { source: 'yahoo', rows };
+}
+
+// Symbol Overview: the raw tastytrade quote, market metrics and instrument for one symbol (or Yahoo's price without a login)
+async function overview(sym) {
+  sym = String(sym || '').trim().toUpperCase();
+  if (!sym) throw new Error('empty symbol');
+  if (isLive()) {
+    const [q, m, ins] = await Promise.allSettled([
+      rawQuotes([sym]).then((x) => x[sym] || {}),
+      tt(`/market-metrics?symbols=${encodeURIComponent(sym)}`).then((d) => d.items?.[0] || {}),
+      tt(`/instruments/equities/${encodeURIComponent(sym)}`),
+    ]);
+    const errors = [q, m].filter((x) => x.status === 'rejected').map((x) => x.reason.message);
+    return { symbol: sym, source: 'tastytrade', quote: q.value || {}, metrics: m.value || {}, instrument: ins.value || {}, errors };
+  }
+  const map = yfMap(sym);
+  const body = await yfGet(`/v8/finance/chart/${encodeURIComponent(map.yahoo)}?interval=1d&range=1d`, 15000);
+  const meta = body?.chart?.result?.[0]?.meta || {};
+  return { symbol: sym, source: 'yahoo', quote: { last: meta.regularMarketPrice, 'prev-close': meta.previousClose ?? meta.chartPreviousClose,
+    'day-high-price': meta.regularMarketDayHigh, 'day-low-price': meta.regularMarketDayLow, volume: meta.regularMarketVolume,
+    'year-high-price': meta.fiftyTwoWeekHigh, 'year-low-price': meta.fiftyTwoWeekLow },
+    metrics: {}, instrument: { description: meta.longName || meta.shortName || '' }, errors: [] };
+}
+
+// Headlines from Yahoo Finance (tastytrade has no news): its search API, then its RSS feed. Cached 10 minutes.
+const newsCache = new Map();
+async function news(sym, n = 10) {
+  sym = String(sym || '').trim().toUpperCase();
+  const hit = newsCache.get(sym);
+  if (hit && Date.now() - hit.at < 600e3) return hit.data;
+  const errs = [];
+  const sources = [
+    async () => {
+      const r = await fetch(`https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(sym)}&quotesCount=0&newsCount=${n}`, { headers: YF_HEADERS, signal: AbortSignal.timeout(12000) });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const d = await r.json();
+      return (d.news || []).filter((x) => x.title && x.link).map((x) => ({ title: x.title, url: x.link, publisher: x.publisher || '', time: x.providerPublishTime || null,
+        related: !x.relatedTickers || x.relatedTickers.includes(sym) }));
+    },
+    async () => {
+      const r = await fetch(`https://feeds.finance.yahoo.com/rss/2.0/headline?s=${encodeURIComponent(sym)}&region=US&lang=en-US`, { headers: { ...YF_HEADERS, Accept: 'application/rss+xml' }, signal: AbortSignal.timeout(12000) });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const xml = await r.text();
+      const tag = (s, t) => { const m = new RegExp(`<${t}>(?:<!\\[CDATA\\[)?([\\s\\S]*?)(?:\\]\\]>)?</${t}>`).exec(s); return m ? m[1].trim() : ''; };
+      const unesc = (s) => s.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'");
+      return [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].map((m) => {
+        const t = Date.parse(tag(m[1], 'pubDate'));
+        return { title: unesc(tag(m[1], 'title')), url: unesc(tag(m[1], 'link')), publisher: '', time: isFinite(t) ? Math.floor(t / 1000) : null, related: true };
+      }).filter((x) => x.title && /^https?:/.test(x.url)).slice(0, n);
+    },
+  ];
+  for (const fn of sources) {
+    try {
+      let items = await fn();
+      items = items.filter((x) => x.related).length ? items.filter((x) => x.related) : items;
+      items.sort((a, b) => (b.time || 0) - (a.time || 0));
+      if (items.length) { const data = { symbol: sym, items: items.slice(0, n) }; newsCache.set(sym, { at: Date.now(), data }); return data; }
+      errs.push('no headlines');
+    } catch (e) { errs.push(e.message); }
+  }
+  throw new Error('Yahoo Finance news: ' + errs.join('; '));
+}
+
 // ---------------- Strategy Lab: option chains ----------------
 // Answer: { symbol, source: 'tastytrade'|'model', multiplier, expirations: [{ date, dte, type, settlement,
 //   strikes: [{ strike, call, put, callStreamer, putStreamer }] }] }
@@ -596,6 +752,17 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/quote-token') {
       if (!isConfigured()) return send(res, 400, { error: 'not configured' });
       return send(res, 200, await getQuoteToken(url.searchParams.has('refresh')));
+    }
+    if (p === '/api/public-watchlist') return send(res, 200, await publicWatchlist(url.searchParams.get('name') || ''));
+    if (p === '/api/wl-quotes') return send(res, 200, await watchlistQuotes((url.searchParams.get('symbols') || '').split(',')));
+    if (p === '/api/overview') return send(res, 200, await overview(url.searchParams.get('symbol')));
+    if (p === '/api/news') return send(res, 200, await news(url.searchParams.get('symbol')));
+    if (p === '/api/ohlc') {
+      // Daily OHLC + volume for the Overview chart (Yahoo, delayed); the page uses tastytrade candles when logged in
+      const out = await yfBars(url.searchParams.get('symbol'), 'D', { rth: true });
+      const days = Math.min(3000, Number(url.searchParams.get('days')) || 760);
+      const cut = Date.now() / 1000 - days * 86400;
+      return send(res, 200, out.bars.filter((b) => b.time >= cut).map((b) => ({ t: b.time, o: b.open, h: b.high, l: b.low, c: b.close, v: b.volume })));
     }
     if (p === '/api/metrics') return send(res, 200, await metrics((url.searchParams.get('symbols') || '').split(',')));
     if (p === '/api/chain') return send(res, 200, await chain(url.searchParams.get('symbol')));

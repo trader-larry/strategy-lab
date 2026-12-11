@@ -485,3 +485,24 @@ export async function markIdeas(ideas, onProgress = () => {}) {
   }
   return ideas;
 }
+
+// ---------- watchlist sidebar and Symbol Overview ----------
+export const watchlistQuotes = (symbols) => getJSON('/api/wl-quotes?symbols=' + encodeURIComponent(symbols.join(',')));
+export const publicWatchlist = (name) => getJSON('/api/public-watchlist?name=' + encodeURIComponent(name));
+export const overview = (symbol) => getJSON('/api/overview?symbol=' + encodeURIComponent(symbol));
+export const news = (symbol) => getJSON('/api/news?symbol=' + encodeURIComponent(symbol));
+// Daily OHLC + volume for the Overview chart: tastytrade candles when logged in, else Yahoo.
+// Returns { bars: [{ t, o, h, l, c, v }], source, error }
+export async function ohlcHistory(symbol, days = 760) {
+  let err = null;
+  if (live()) {
+    try { const bars = await dx.candles(symbol, days, 12000, true); if (bars.length) return { bars, source: 'tastytrade' }; err = 'tastytrade sent no candles'; }
+    catch (e) { err = 'tastytrade: ' + e.message; }
+  }
+  try {
+    const bars = await getJSON(`/api/ohlc?symbol=${encodeURIComponent(symbol)}&days=${days}`);
+    if (bars?.length) return { bars, source: 'yahoo' };
+    err = (err ? err + '; ' : '') + 'Yahoo sent no bars';
+  } catch (e) { err = (err ? err + '; ' : '') + e.message; }
+  return { bars: [], error: err };
+}

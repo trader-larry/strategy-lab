@@ -4,6 +4,8 @@ import { TEMPLATES, QUICK, RANGE_MODE, newStrategy, defaultStrategies, defaultBu
 import { expiryTime } from './math.js';
 import { openChart, setTrackHandler } from './chart.js';
 import { initCalc } from './calc.js';
+import { initSidebar, render as renderSidebar, refresh as refreshSidebar, PUBLIC_LISTS, publicId, isPublicId, publicSymbols } from './sidebar.js';
+import { initOverview, showOverview, loadSymbol as loadOverview, refreshIdeas as refreshOverviewIdeas } from './overview.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -55,7 +57,7 @@ function trackIdea(it, auto = false) {
       breakevens: it.breakevens, rr: it.rr, priceSource: it.priceSource, delta: it.delta ?? null, deltaSource: it.deltaSource ?? null },
     earnings: it.earnings, status: 'open', marks: [], result: null, notes: '',
   });
-  save('ideas');
+  save('ideas'); refreshOverviewIdeas();
   return true;
 }
 
@@ -77,9 +79,12 @@ function showTab(name) {
   $$('.tab').forEach((t) => t.classList.toggle('hidden', t.id !== 'tab-' + name));
   if (name === 'strategies') renderStrategies();
   if (name === 'tracker') renderTracker();
+  if (name === 'overview') showOverview();
+  if (name === 'scan') renderCriteria();
   localStorage.setItem('sl-tab', name);
-  document.querySelector('main').classList.toggle('wide-scan', name === 'scan' && !!localStorage.getItem('sl-scan-collapsed'));
+  window.dispatchEvent(new Event('resize'));
 }
+const currentTab = () => $('#tabs button.on')?.dataset.tab || 'quick';
 $('#tabs').onclick = (e) => { const b = e.target.closest('button'); if (b) showTab(b.dataset.tab); };
 
 // ---------- idea card ----------
@@ -168,33 +173,28 @@ $('#q-form').onsubmit = (e) => { e.preventDefault(); loadQuick(); };
 $('#q-exp').onchange = (e) => { quick.date = e.target.value; loadQuick(); };
 $('#q-dirs').onclick = (e) => { const b = e.target.closest('.dir'); if (!b) return; quick.dir = b.dataset.dir; $$('#q-dirs .dir').forEach((x) => x.classList.toggle('on', x === b)); loadQuick(); };
 
-// ---------- Watchlists ----------
-function renderWatchlists() {
-  const ed = state.settings.editList = listById(state.settings.editList) ? state.settings.editList : lists()[0]?.id;
-  $('#wl-pick').innerHTML = lists().map((w) => `<option value="${w.id}" ${w.id === ed ? 'selected' : ''}>${esc(w.name)} (${w.symbols.length})</option>`).join('');
-  const w = listById(ed);
-  $('#wl-name').value = w?.name || ''; $('#wl-symbols').value = (w?.symbols || []).join('\n');
-  $('#wl-del').disabled = lists().length <= 1;
+// ---------- Watchlist sidebar ----------
+// lists were added, renamed or deleted in the sidebar: refresh the dropdowns that name them
+function onListsChanged() {
   renderScanControls();
+  if (currentTab() === 'strategies') renderStrategies();
 }
-$('#wl-pick').onchange = (e) => { state.settings.editList = e.target.value; save('settings'); renderWatchlists(); };
-$('#wl-new').onclick = () => {
-  const w = { id: newId('w'), name: `Watchlist ${lists().length + 1}`, symbols: [] };
-  lists().push(w); state.settings.editList = w.id; save('settings'); renderWatchlists(); $('#wl-name').select();
-};
-$('#wl-name').oninput = (e) => { const w = listById(state.settings.editList); if (!w) return; w.name = e.target.value || 'Untitled'; save('settings'); refreshListNames(); };
-$('#wl-symbols').oninput = (e) => { const w = listById(state.settings.editList); if (!w) return; w.symbols = parseSymbols(e.target.value); save('settings'); refreshListNames(); };
-$('#wl-del').onclick = (e) => {
-  const b = e.target; if (lists().length <= 1) return;
-  if (!b.dataset.armed) { b.dataset.armed = 1; b.textContent = 'Delete it?'; setTimeout(() => { delete b.dataset.armed; b.textContent = 'Delete list'; }, 3000); return; }
-  delete b.dataset.armed; b.textContent = 'Delete list';
-  state.settings.watchlists = lists().filter((w) => w.id !== state.settings.editList);
-  state.settings.editList = lists()[0].id; save('settings'); renderWatchlists();
-};
-// names and counts changed: refresh the dropdowns without touching the textarea being typed in
-function refreshListNames() {
-  for (const o of $('#wl-pick').options) { const w = listById(o.value); if (w) o.textContent = `${w.name} (${w.symbols.length})`; }
-  renderScanControls();
+// a symbol clicked in the sidebar goes to the tab on screen (tabs without a symbol box open it in Overview).
+// On the Scanner, Ctrl/Shift+click also runs the scan.
+const PICK_HINT = { scan: 'click to put it in the Scanner\'s one-symbol box · Ctrl+click to also run the scan', quick: 'click to load it in Quick Ideas',
+  overview: 'click to view its overview', calc: 'click to load it in the calculator' };
+function pickSymbol(sym, run) {
+  const tab = currentTab();
+  if (tab === 'scan') {
+    state.settings.scanSymbols = 'one'; state.settings.scanOne = sym; save('settings');
+    $('#scan-one').value = sym; renderScanControls();
+    if (run) $('#scan-run').click(); else $('#scan-one').focus();
+  } else if (tab === 'quick') { $('#q-symbol').value = sym; loadQuick(); }
+  else if (tab === 'calc') {
+    const conv = !$('#calc-conv')?.classList.contains('hidden') && $('#cv-ticker');
+    const box = conv || $('#bw-ticker'), btn = conv ? $('#cv-load') : $('#bw-load');
+    if (box) { box.value = sym; btn?.click(); }
+  } else { showTab('overview'); loadOverview(sym); }
 }
 
 // ---------- Scanner ----------
@@ -206,13 +206,15 @@ function renderScanControls() {
   if (!state.strategies.some((x) => x.id === st.scanStrategy)) st.scanStrategy = 'all';
   $('#scan-strategy').value = st.scanStrategy;
   $('#scan-symbols').innerHTML = `<option value="own">Each strategy's own watchlist</option><option value="one">One symbol…</option>` +
-    lists().map((w) => `<option value="${w.id}">Watchlist: ${esc(w.name)} (${w.symbols.length})</option>`).join('');
-  if (st.scanSymbols !== 'own' && st.scanSymbols !== 'one' && !listById(st.scanSymbols)) st.scanSymbols = 'own';
+    lists().map((w) => `<option value="${w.id}">Watchlist: ${esc(w.name)} (${w.symbols.length})</option>`).join('') +
+    PUBLIC_LISTS.map((n) => `<option value="${esc(publicId(n))}" title="The list as the watchlist shows it, after its filter">tastytrade: ${esc(n)}</option>`).join('');
+  if (st.scanSymbols !== 'own' && st.scanSymbols !== 'one' && !listById(st.scanSymbols) && !PUBLIC_LISTS.some((n) => publicId(n) === st.scanSymbols)) st.scanSymbols = 'own';
   $('#scan-symbols').value = st.scanSymbols;
-  $('#scan-one').classList.toggle('hidden', st.scanSymbols !== 'one');
+  $('#scan-one-l').classList.toggle('hidden', st.scanSymbols !== 'one');
   if (st.scanOne && !$('#scan-one').value) $('#scan-one').value = st.scanOne;
+  renderCriteria();
 }
-$('#scan-strategy').onchange = (e) => { state.settings.scanStrategy = e.target.value; save('settings'); };
+$('#scan-strategy').onchange = (e) => { state.settings.scanStrategy = e.target.value; save('settings'); renderCriteria(); };
 $('#scan-symbols').onchange = (e) => { state.settings.scanSymbols = e.target.value; save('settings'); renderScanControls(); if (e.target.value === 'one') $('#scan-one').focus(); };
 $('#scan-one').oninput = (e) => { state.settings.scanOne = e.target.value.trim().toUpperCase(); save('settings'); };
 $('#scan-one').onkeydown = (e) => { if (e.key === 'Enter') $('#scan-run').click(); };
@@ -223,11 +225,17 @@ $('#scan-run').onclick = async () => {
   const strategies = st.scanStrategy === 'all' ? state.strategies.filter((x) => x.enabled) : state.strategies.filter((x) => x.id === st.scanStrategy);
   const one = parseSymbols($('#scan-one').value)[0];
   if (st.scanSymbols === 'one' && !one) { $('#scan-msg').textContent = 'Type a symbol to scan.'; return; }
-  const symbolsFor = st.scanSymbols === 'own' ? strategySymbols : st.scanSymbols === 'one' ? () => [one] : () => listById(st.scanSymbols)?.symbols || [];
   if (!strategies.length) { $('#scan-msg').textContent = 'No strategies are turned on. Turn some on in the Strategies tab, or pick one above.'; return; }
   const btn = $('#scan-run'); btn.disabled = true;
   const msg = $('#scan-msg');
   try {
+    let pub = null;
+    if (isPublicId(st.scanSymbols)) {
+      msg.textContent = 'Loading the tastytrade list…';
+      pub = await publicSymbols(st.scanSymbols.slice(3));
+      if (!pub.length) throw new Error('the tastytrade list is empty after the watchlist filter');
+    }
+    const symbolsFor = st.scanSymbols === 'own' ? strategySymbols : st.scanSymbols === 'one' ? () => [one] : pub ? () => pub : () => listById(st.scanSymbols)?.symbols || [];
     const t0 = Date.now();
     lastScan = await data.scan(strategies, symbolsFor, (m) => { msg.textContent = m; });
     lastScan.at = new Date(); lastScan.strategies = strategies;
@@ -240,6 +248,41 @@ $('#scan-run').onclick = async () => {
   } catch (e) { msg.textContent = 'Scan failed: ' + e.message; }
   btn.disabled = false;
 };
+
+// The strategy being scanned, read-only, above the results: its first rows show, "Show all criteria" opens the rest.
+// With "All enabled strategies" picked, one line names the strategies that run.
+function renderCriteria() {
+  const box = $('#scan-criteria'); if (!box) return;
+  const st = state.settings;
+  box.innerHTML = '';
+  if (st.scanStrategy === 'all') {
+    const on = state.strategies.filter((x) => x.enabled);
+    box.innerHTML = `<div class="card crit-all muted small">Scanning ${on.length} enabled strateg${on.length === 1 ? 'y' : 'ies'}: ${on.map((x) => `<b>${esc(x.name)}</b>`).join(', ') || 'none'}. Pick one strategy above to see its criteria here.</div>`;
+    return;
+  }
+  const s = state.strategies.find((x) => x.id === st.scanStrategy); if (!s) return;
+  const open = localStorage.getItem('sl-crit-open') === '1';
+  const card = document.createElement('div'); card.className = 'card st ro' + (open ? '' : ' short');
+  card.innerHTML = strategyCardHtml(s);
+  const t = TEMPLATES[s.template];
+  card.querySelector('.st-head').innerHTML = `<b>${esc(s.name)}</b><span class="tag ${t?.dir || ''}">${esc(t?.name || s.template)}</span>${s.enabled ? '' : '<span class="tag">off</span>'}
+    <span class="muted small">Criteria for this scan (read-only)</span>
+    <span class="acts"><button class="small ghost more-btn">${open ? 'Fewer criteria ▴' : 'Show all criteria ▾'}</button><button class="small edit-btn" title="Change these in the Strategies tab">Edit in Strategies →</button></span>`;
+  // the first fieldset (expiration and strikes) is part of the first rows; later fieldsets and the full-width options are "more"
+  let firstFs = true;
+  for (const el of card.children) {
+    if (el.tagName === 'FIELDSET') { if (firstFs) firstFs = false; else el.classList.add('more'); }
+    else if (el.classList.contains('full')) el.classList.add('more');
+  }
+  card.querySelectorAll('input, select').forEach((el) => { el.disabled = true; });
+  card.querySelector('.more-btn').onclick = () => { localStorage.setItem('sl-crit-open', open ? '' : '1'); renderCriteria(); };
+  card.querySelector('.edit-btn').onclick = () => {
+    collapsedSt.delete(s.id); saveCollapsed(); showTab('strategies');
+    const el = document.querySelector(`#st-list .st[data-id="${CSS.escape(s.id)}"]`);
+    if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); el.style.outline = '2px solid var(--accent)'; setTimeout(() => { el.style.outline = ''; }, 2000); }
+  };
+  box.append(card);
+}
 function renderScan() {
   if (!lastScan) return;
   const showFails = $('#scan-fails').checked;
@@ -463,12 +506,9 @@ function stSummary(s) {
     : s.strikeMode === 'pct' ? `${s.strikePct}% from price` : s.strikeMode === 'delta' ? `${deltaRange(s).lo.toFixed(2)}-${deltaRange(s).hi.toFixed(2)} delta` : `${s.emMult}× EM`;
   return `${esc(t?.name || s.template)} · ${esc(wl)} · ${s.dteMin}-${s.dteMax} DTE · ${strikes}${s.enabled ? '' : ' · off'}`;
 }
-function renderStrategies() {
-  const list = $('#st-list'); list.innerHTML = '';
-  if (!state.strategies.length) list.innerHTML = '<p class="muted">No strategies yet.</p>';
-  for (const s of state.strategies) {
-    const card = document.createElement('div'); card.className = 'card st' + (collapsedSt.has(s.id) ? ' collapsed' : ''); card.dataset.id = s.id;
-    card.innerHTML = `
+// The strategy card's fields (also shown read-only above the Scanner's results)
+function strategyCardHtml(s) {
+  return `
       <div class="st-head"><button class="small ghost fold" title="Collapse / expand">${collapsedSt.has(s.id) ? '▸' : '▾'}</button><input type="checkbox" data-k="enabled" ${s.enabled ? 'checked' : ''} title="Include in scans">
         <input type="text" data-k="name" value="${esc(s.name)}">
         <button class="small ghost dup" title="Duplicate">⧉</button><button class="small ghost del" title="Delete">✕</button></div>
@@ -519,6 +559,13 @@ function renderStrategies() {
       ${isRangeMode(s) ? `<label class="check full"><input type="checkbox" data-k="listAll" ${s.listAll !== false ? 'checked' : ''}> List every strike and expiration that qualifies (off = only the best per symbol)</label>` : ''}
       <label class="check full"><input type="checkbox" data-k="autoTrack" ${s.autoTrack ? 'checked' : ''}> Track every idea that passes, automatically, when a scan runs</label>
       <label class="full">Notes<input type="text" data-k="notes" value="${esc(s.notes)}"></label>`;
+}
+function renderStrategies() {
+  const list = $('#st-list'); list.innerHTML = '';
+  if (!state.strategies.length) list.innerHTML = '<p class="muted">No strategies yet.</p>';
+  for (const s of state.strategies) {
+    const card = document.createElement('div'); card.className = 'card st' + (collapsedSt.has(s.id) ? ' collapsed' : ''); card.dataset.id = s.id;
+    card.innerHTML = strategyCardHtml(s);
     card.oninput = card.onchange = (e) => {
       const k = e.target.dataset.k; if (!k) return;
       let v = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
@@ -577,9 +624,11 @@ function renderTracker() {
       <th class="num">Closed P&amp;L</th><th class="num">Open P&amp;L</th></tr></thead><tbody>${[...groups.values()].map((g) => `<tr><td>${esc(g.name)}</td><td class="num">${g.n}</td><td class="num">${g.open}</td>
       <td class="num">${g.closed}</td><td class="num">${g.closed ? pct(g.wins / g.closed) : '—'}</td><td class="num">${g.closed ? pct(g.closedPopSum / g.closed) : '—'}</td>
       <td class="num ${g.closed ? pnlCls(g.pnl) : ''}">${g.closed ? money(g.pnl) : '—'}</td><td class="num ${g.open ? pnlCls(g.openPnl) : ''}">${g.open ? money(g.openPnl) : '—'}</td></tr>`).join('')}</tbody></table>`;
-  const filter = $('#tr-filter').value;
-  const rows = ideas.filter((i) => filter === 'all' || i.status === filter).sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
-  if (!rows.length) { $('#tr-list').innerHTML = '<p class="muted">Nothing here yet.</p>'; return; }
+  const filter = trFilter();
+  const count = { open: ideas.filter((i) => i.status === 'open').length, closed: ideas.filter((i) => i.status === 'closed').length, all: ideas.length };
+  $$('#tr-filter button').forEach((b) => { b.classList.toggle('on', b.dataset.f === filter); b.innerHTML = `${{ open: 'Open', closed: 'Closed', all: 'All' }[b.dataset.f]}<b>${count[b.dataset.f]}</b>`; });
+  const rows = ideas.filter((i) => filter === 'all' || i.status === filter).sort((a, b) => (filter === 'closed' ? ((a.result?.date || '') < (b.result?.date || '') ? 1 : -1) : (a.createdAt < b.createdAt ? 1 : -1)));
+  if (!rows.length) { $('#tr-list').innerHTML = `<p class="muted">${filter === 'open' ? 'No open ideas.' : filter === 'closed' ? 'No closed ideas yet.' : 'Nothing here yet.'}</p>`; return; }
   const tbl = document.createElement('table');
   tbl.innerHTML = `<thead><tr><th>Added</th><th>Symbol</th><th>Strategy</th><th>Legs</th><th>Expiry</th><th class="num">Entry</th><th class="num">Entry price</th><th class="num">Max loss</th>
     <th class="num">Max gain</th><th class="num">PoP</th><th class="num">Now</th><th class="num">P&amp;L</th><th>Status</th><th></th></tr></thead><tbody></tbody>`;
@@ -595,24 +644,36 @@ function renderTracker() {
       <td class="num">${i.entry.net < 0 ? px(-i.entry.net) + ' cr' : px(i.entry.net) + ' db'}</td><td class="num">${i.entry.maxLoss == null ? 'Uncapped' : money(i.entry.maxLoss)}</td>
       <td class="num">${i.entry.maxGain == null ? 'Uncapped' : money(i.entry.maxGain)}</td><td class="num">${pct(i.entry.pop)}</td>
       <td class="num">${last ? px(last.S) : '—'}</td><td class="num ${pnlCls(pnl)}">${pnl == null ? '—' : money(pnl)}</td><td>${st}</td>
-      <td>${i.status === 'open' ? '<button class="small ghost close" title="Close this paper idea at its last mark">Close</button> ' : ''}<button class="small ghost del" title="Delete">✕</button></td>`;
+      <td>${i.status === 'open' ? '<button class="small ghost close" title="Close this paper idea at a fresh mark (it stays in the tracker under Closed)">Close</button> '
+        : i.result?.how === 'closed early' ? '<button class="small ghost reopen" title="Undo the close: back to Open">Reopen</button> ' : ''}<button class="small ghost del" title="Delete">✕</button></td>`;
     tr.classList.add('clickable'); tr.title = 'Click to see this idea on a chart';
     tr.onclick = (e) => { if (!e.target.closest('button')) openChart(trackedToIdea(i)); };
     const c = tr.querySelector('.close');
-    if (c) c.onclick = () => {
-      if (!last) return toast('Update marks first, so there is a price to close at');
-      i.status = 'closed'; i.result = { date: last.at.slice(0, 10), settle: last.S, pnl: last.pnl, win: last.pnl > 0, how: 'closed early' };
-      save('ideas'); renderTracker();
+    // Close: mark it now (so the close uses today's prices), then move it to Closed. Nothing is deleted.
+    if (c) c.onclick = async () => {
+      c.disabled = true; c.textContent = 'Closing…';
+      try { await data.markIdeas([i], (m) => { $('#tr-msg').textContent = m; }); } catch (e) { console.warn('mark before close failed', e); }
+      $('#tr-msg').textContent = '';
+      const m = i.marks[i.marks.length - 1];
+      if (i.status === 'open') {
+        if (!m) { toast('Could not get a price to close at. Try again in a moment.'); c.disabled = false; c.textContent = 'Close'; return; }
+        i.status = 'closed'; i.result = { date: new Date().toLocaleDateString('en-CA'), settle: m.S, pnl: m.pnl, win: m.pnl > 0, how: 'closed early' };
+      }
+      save('ideas'); renderTracker(); refreshOverviewIdeas();
+      toast(`${i.symbol} closed${i.result?.how === 'expired' ? ' (it had expired: settled at the expiration close)' : ''}`);
     };
+    const ro = tr.querySelector('.reopen');
+    if (ro) ro.onclick = () => { i.status = 'open'; i.result = null; save('ideas'); renderTracker(); refreshOverviewIdeas(); toast(`${i.symbol} is open again`); };
     tr.querySelector('.del').onclick = (e) => {
       const b = e.target; if (!b.dataset.armed) { b.dataset.armed = 1; b.textContent = 'Delete?'; return; }
-      state.ideas = state.ideas.filter((x) => x !== i); save('ideas'); renderTracker();
+      state.ideas = state.ideas.filter((x) => x !== i); save('ideas'); renderTracker(); refreshOverviewIdeas();
     };
     tb.append(tr);
   }
   $('#tr-list').innerHTML = '<div class="tbl-wrap"></div>'; $('#tr-list').firstChild.append(tbl);
 }
-$('#tr-filter').onchange = renderTracker;
+const trFilter = () => (['open', 'closed', 'all'].includes(localStorage.getItem('sl-tr-filter')) ? localStorage.getItem('sl-tr-filter') : 'open');
+$('#tr-filter').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; localStorage.setItem('sl-tr-filter', b.dataset.f); renderTracker(); };
 $('#tr-mark').onclick = async () => {
   const b = $('#tr-mark'); b.disabled = true;
   try { await data.markIdeas(state.ideas, (m) => { $('#tr-msg').textContent = m; }); await save('ideas', true); $('#tr-msg').textContent = 'Marked ' + new Date().toLocaleTimeString(); }
@@ -654,19 +715,6 @@ function setTheme(t) { document.documentElement.dataset.theme = t; localStorage.
 setTheme(localStorage.getItem('sl-theme') || 'light');
 $('#theme').onclick = () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
 
-// collapsible scan panel (remembered)
-function setScanCollapsed(on) {
-  $('#scan-split').classList.toggle('collapsed', on);
-  document.querySelector('main').classList.toggle('wide-scan', on && !$('#tab-scan').classList.contains('hidden'));
-  localStorage.setItem('sl-scan-collapsed', on ? '1' : '');
-}
-$('#scan-collapse').onclick = () => setScanCollapsed(true);
-$('#scan-expand').onclick = () => setScanCollapsed(false);
-$('#scan-run2').onclick = () => $('#scan-run').click();
-// the scan status lives in the panel: echo it above the table while the panel is hidden
-new MutationObserver(() => { $('#scan-msg2').textContent = $('#scan-msg').textContent; }).observe($('#scan-msg'), { childList: true, characterData: true, subtree: true });
-setScanCollapsed(!!localStorage.getItem('sl-scan-collapsed'));
-
 // ---------- start ----------
 (async function start() {
   await refreshStatus();
@@ -706,7 +754,19 @@ setScanCollapsed(!!localStorage.getItem('sl-scan-collapsed'));
   }
   // older strategies: custom symbols in `symbols`, no `watchlist`
   for (const x of state.strategies) if (x.watchlist === undefined) x.watchlist = (x.symbols || '').trim() ? 'custom' : lists()[0].id;
-  renderWatchlists();
+  initSidebar({ state, save, toast, newId, onListsChanged, onPick: pickSymbol, pickHint: () => PICK_HINT[currentTab()] || 'click to view its overview' });
+  initOverview({
+    strategies: () => state.strategies,
+    scanWith: (id, sym) => {
+      Object.assign(state.settings, { scanStrategy: id, scanSymbols: 'one', scanOne: sym }); save('settings');
+      $('#scan-one').value = sym; renderScanControls(); showTab('scan'); $('#scan-run').click();
+    },
+    quick: (sym) => { showTab('quick'); $('#q-symbol').value = sym; loadQuick(); },
+    openIdeas: (sym) => state.ideas.filter((i) => i.status === 'open' && i.symbol === sym)
+      .map((i) => ({ idea: i, strategyName: i.strategyName, legsText: `${legsText(i.legs)} · ${day(i.expiry)}`, pnl: curPnl(i) })),
+    showIdea: (i) => openChart(trackedToIdea(i)),
+  });
+  renderScanControls();
   showTab(localStorage.getItem('sl-tab') || 'quick');
   const qs = localStorage.getItem('sl-quick');
   if (qs) { $('#q-symbol').value = qs; loadQuick(); }

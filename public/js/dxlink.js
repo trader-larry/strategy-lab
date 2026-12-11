@@ -5,7 +5,7 @@ const FIELDS = {
   Trade: ['eventType', 'eventSymbol', 'price'],
   Summary: ['eventType', 'eventSymbol', 'prevDayClosePrice', 'dayClosePrice', 'dayId', 'prevDayId'],
   Greeks: ['eventType', 'eventSymbol', 'price', 'volatility', 'delta', 'theta'],
-  Candle: ['eventType', 'eventSymbol', 'time', 'eventFlags', 'open', 'high', 'low', 'close'],
+  Candle: ['eventType', 'eventSymbol', 'time', 'eventFlags', 'open', 'high', 'low', 'close', 'volume'],
 };
 const CH = 1;
 const num = (v) => (v === null || v === undefined || v === 'NaN' || v === '' ? NaN : Number(v));
@@ -82,7 +82,7 @@ export class DxLink {
       this.subscribe([...want.keys()], true, want);
     });
   }
-  // Daily candles for the last `days` days: [{ t (unix s), c, h, l }] oldest first.
+  // Daily candles for the last `days` days: [{ t (unix s), o, h, l, c, v }] oldest first.
   // rth: regular trading hours only (9:30-4:00 for US stocks), so the close is the official session close.
   async candles(streamer, days = 200, timeoutMs = 8000, rth = false) {
     await this.connect();
@@ -99,7 +99,7 @@ export class DxLink {
         if (e.eventType !== 'Candle' || typeof e.eventSymbol !== 'string' || !e.eventSymbol.startsWith(base)) return;
         const flags = num(e.eventFlags) || 0, t = Math.floor(num(e.time) / 1000), c = num(e.close);
         if (flags & 0x02 || !(t > 0) || !(c > 0)) { if (t > 0) bars.delete(t); }
-        else bars.set(t, { t, c, h: num(e.high) > 0 ? num(e.high) : c, l: num(e.low) > 0 ? num(e.low) : c });
+        else bars.set(t, { t, c, h: num(e.high) > 0 ? num(e.high) : c, l: num(e.low) > 0 ? num(e.low) : c, o: num(e.open) > 0 ? num(e.open) : c, v: num(e.volume) > 0 ? num(e.volume) : 0 });
         clearTimeout(quiet);
         quiet = setTimeout(finish, flags & 0x08 || flags & 0x10 ? 50 : 1200);
       };

@@ -6,12 +6,14 @@
 <title>Strategy Lab</title>
 <link rel="icon" href="icon.svg">
 <link rel="stylesheet" href="css/app.css">
+<link rel="stylesheet" href="css/overview.css">
 </head>
 <body>
 <header id="top">
   <div class="brand"><img src="icon.svg" alt=""> Strategy Lab</div>
   <nav id="tabs">
     <button data-tab="quick" class="on">Quick Ideas</button>
+    <button data-tab="overview">Overview</button>
     <button data-tab="scan">Scanner</button>
     <button data-tab="strategies">Strategies</button>
     <button data-tab="tracker">Idea Tracker</button>
@@ -21,6 +23,49 @@
   <div id="status" class="pill">…</div>
   <button id="theme" class="ghost" title="Light / dark">☾</button>
 </header>
+
+<div id="shell">
+<!-- Watchlist sidebar: on every tab; drag its right edge to resize -->
+<aside id="sidebar">
+  <div class="sb-rail"><button id="sb-open" class="small ghost" title="Show the watchlist (Ctrl+B)">»</button></div>
+  <div class="sb-body">
+    <div class="sb-h">Watchlist <button id="sb-close" class="small ghost" title="Hide the watchlist (Ctrl+B)">«</button></div>
+    <div class="sb-bar">
+      <select id="sb-list" title="Pick a watchlist"></select>
+      <button id="sb-new" class="small" title="New watchlist">+</button>
+      <button id="sb-rename" class="small" title="Rename this watchlist">✎</button>
+      <button id="sb-filt" class="small" title="Filter this tastytrade list by liquidity, volume, price and market cap"><svg width="11" height="11" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-1px"><path d="M1 2h14l-5.5 6.5V14l-3-1.5V8.5z"/></svg></button>
+      <button id="sb-del" class="small danger" title="Delete this watchlist">🗑</button>
+    </div>
+    <div class="sb-row hidden" id="sb-name-row">
+      <input id="sb-name" placeholder="List name" spellcheck="false">
+      <button id="sb-name-ok" class="small">OK</button>
+    </div>
+    <div class="sb-row sb-filter hidden" id="sb-filter">
+      <label title="tastytrade liquidity rating, 0 to 4 stars">Liquidity ≥
+        <select id="sb-f-liq"><option value="0">any</option><option value="1">★</option><option value="2">★★</option><option value="3">★★★</option><option value="4">★★★★</option></select></label>
+      <label title="Minimum stock volume today, in shares">Vol ≥ <input id="sb-f-vol" type="number" min="0" step="100000"></label>
+      <label title="Minimum stock price">Price ≥ $<input id="sb-f-px" type="number" min="0" step="1"></label>
+      <label title="Minimum market cap, in billions of dollars">Mkt cap ≥ $<input id="sb-f-mc" type="number" min="0" step="0.5">B</label>
+    </div>
+    <div class="sb-row" id="sb-add-row">
+      <input id="sb-add" placeholder="Add symbol(s), e.g. AAPL, MSFT" spellcheck="false">
+      <button id="sb-add-ok" class="small">Add</button>
+    </div>
+    <div class="sb-table-wrap">
+      <table class="sb-table">
+        <thead><tr>
+          <th data-k="symbol">Symbol</th><th data-k="last" class="num">Last</th><th data-k="changePct" class="num">Chg%</th>
+          <th data-k="ivr" class="num" title="IV rank">IVR</th><th data-k="ivx" class="num" id="sb-th-ivx" title="Implied volatility index">IVX%</th>
+        </tr></thead>
+        <tbody id="sb-rows"></tbody>
+      </table>
+      <div id="sb-msg" class="muted small"></div>
+    </div>
+    <div id="sb-foot" class="muted small">—</div>
+  </div>
+</aside>
+<div id="sb-resizer" title="Drag to resize the watchlist · double-click to reset"></div>
 
 <main>
   <!-- Quick Ideas: one symbol, one expiration, strikes from the expected move -->
@@ -53,34 +98,65 @@
     </div>
   </section>
 
+  <!-- Symbol Overview -->
+  <section id="tab-overview" class="tab hidden">
+    <form id="ov-form" class="row ov-controls">
+      <input id="ov-sym" placeholder="Symbol, e.g. AAPL" autocomplete="off" spellcheck="false" style="width:160px;text-transform:uppercase" title="Type a symbol and press Enter, or click one in the watchlist">
+      <button class="primary">Load</button>
+      <button type="button" id="ov-refresh" class="ghost" title="Reload quotes and metrics">↻</button>
+      <div id="ov-recent" title="Recently viewed"></div>
+      <span id="ov-status" class="muted small"></span>
+    </form>
+    <div id="ov-empty" class="muted" style="padding:60px 20px;text-align:center">Type a symbol above, or click one in the watchlist.</div>
+    <div id="ov-body" class="hidden">
+      <div class="ov-hd">
+        <div><div class="ov-sym" id="ov-h-sym"></div><div class="ov-name muted" id="ov-h-name"></div></div>
+        <div><div class="ov-px" id="ov-h-px">—</div><div class="ov-chg" id="ov-h-chg"></div></div>
+        <div title="Next earnings report. Highlighted when it is within 46 days">
+          <div class="ov-earn" id="ov-h-earn"></div><div class="ov-earn-sub muted" id="ov-h-earn-sub"></div></div>
+        <div class="ov-acts" id="ov-acts"></div>
+      </div>
+      <div class="ov-grid">
+        <div class="ov-col">
+          <div class="card ov-chart-card">
+            <div id="ov-chart-wrap"><div id="ov-chart"></div><canvas id="ov-vrvp"></canvas><div id="ov-rng"></div><div id="ov-legend"></div><div id="ov-chart-msg"></div></div>
+          </div>
+          <div class="ov-events">
+            <div class="card"><h4>Next Earnings</h4><div class="ov-big" id="ov-e-earn">—</div><div class="ov-sub" id="ov-e-earn-sub"></div></div>
+            <div class="card"><h4>Dividend</h4><div class="ov-big" id="ov-e-div">—</div><div class="ov-sub" id="ov-e-div-sub"></div></div>
+          </div>
+          <div class="card">
+            <h4>IV and Expected Move by Expiration <span class="x">tastytrade per-expiration IV · move = price × IV × √(days ÷ 365)</span></h4>
+            <table id="ov-term"><thead><tr><th>Expiration</th><th class="num">DTE</th><th class="num">IV</th><th class="num" title="One standard deviation: where the options market thinks the stock can be by then">Exp. move ±</th><th class="num">Range</th><th></th></tr></thead><tbody></tbody></table>
+          </div>
+        </div>
+        <div class="ov-col">
+          <div class="card"><h4>Your Open Ideas <span class="x">from the Idea Tracker</span></h4><div id="ov-ideas"></div></div>
+          <div class="card"><h4>Volatility</h4><div class="ov-kv" id="ov-k-vol"></div></div>
+          <div class="card"><h4>Price</h4><div class="ov-kv" id="ov-k-px"></div>
+            <div class="ov-bar" title="Where the price sits in its 52-week range"><i id="ov-b52"></i></div>
+            <div class="ov-bar-l"><span id="ov-b52-lo">—</span><span>52-week range</span><span id="ov-b52-hi">—</span></div>
+          </div>
+          <div class="card"><h4>Company</h4><div class="ov-kv" id="ov-k-co"></div></div>
+          <div class="card"><h4>News <span class="x">Yahoo Finance · opens in a new tab</span></h4><div id="ov-news"><span class="muted small">—</span></div></div>
+        </div>
+      </div>
+      <details class="ov-raw"><summary class="muted small">All data fields for this symbol</summary><pre id="ov-raw"></pre></details>
+    </div>
+  </section>
+
   <!-- Scanner -->
   <section id="tab-scan" class="tab hidden">
-    <div class="split" id="scan-split">
-      <div class="side-rail"><button id="scan-expand" class="small ghost" title="Show the scan panel">»</button>
-        <button id="scan-run2" class="small primary" title="Run scan">▶</button></div>
-      <div class="side">
-        <div class="card">
-          <h3 class="side-h">Scan <button id="scan-collapse" class="small ghost" title="Hide this panel so the table can use the full width">«</button></h3>
-          <label>Strategy<select id="scan-strategy"></select></label>
-          <label>Symbols<select id="scan-symbols"></select></label>
-          <input id="scan-one" class="hidden" placeholder="Symbol, e.g. AAPL" spellcheck="false" style="width:100%">
-          <button id="scan-run" class="primary wide">Run scan</button>
-          <label class="check"><input type="checkbox" id="scan-fails"> Show ideas that missed the filters</label>
-          <div id="scan-msg" class="muted small"></div>
-        </div>
-        <div class="card" style="margin-top:14px">
-          <h3>Watchlists</h3>
-          <div class="row" style="margin:0 0 6px"><select id="wl-pick" style="flex:1"></select><button id="wl-new" class="small" title="New watchlist">+ New</button></div>
-          <label>Name<input id="wl-name" type="text"></label>
-          <label>Symbols<textarea id="wl-symbols" rows="8" spellcheck="false"></textarea></label>
-          <div class="row" style="margin:0"><button id="wl-del" class="small ghost">Delete list</button><span class="muted small">Saves as you type.</span></div>
-        </div>
-      </div>
-      <div class="grow">
-        <div id="scan-msg2" class="muted small"></div>
-        <div id="scan-results"><p class="muted">Run a scan to see trade ideas from your enabled strategies.</p></div>
-      </div>
+    <div class="card scan-bar">
+      <label>Strategy<select id="scan-strategy"></select></label>
+      <label>Symbols<select id="scan-symbols"></select></label>
+      <label id="scan-one-l" class="hidden">Symbol<input id="scan-one" placeholder="e.g. AAPL" spellcheck="false" title="Type a symbol, or click one in the watchlist"></label>
+      <button id="scan-run" class="primary">Run scan</button>
+      <label class="check"><input type="checkbox" id="scan-fails"> Show ideas that missed the filters</label>
+      <div id="scan-msg" class="muted small"></div>
     </div>
+    <div id="scan-criteria"></div>
+    <div id="scan-results"><p class="muted">Run a scan to see trade ideas from your enabled strategies.</p></div>
   </section>
 
   <!-- Strategies -->
@@ -321,9 +397,9 @@
 
   <section id="tab-tracker" class="tab hidden">
     <div class="row">
+      <div class="seg" id="tr-filter" title="Show open ideas, closed ideas, or all"><button data-f="open">Open</button><button data-f="closed">Closed</button><button data-f="all">All</button></div>
       <button id="tr-mark" class="primary">Update marks</button>
       <button id="tr-csv" class="ghost">Export CSV</button>
-      <select id="tr-filter"><option value="all">All ideas</option><option value="open">Open</option><option value="closed">Closed</option></select>
       <span id="tr-msg" class="muted small"></span>
     </div>
     <h3>By strategy</h3>
@@ -357,6 +433,7 @@
     </div>
   </section>
 </main>
+</div>
 <div id="chart-modal" class="modal hidden">
   <div class="modal-box">
     <button class="ghost modal-x" id="chart-close" title="Close (Esc)">✕</button>
@@ -366,6 +443,7 @@
   </div>
 </div>
 <div id="toast" class="hidden"></div>
+<script src="vendor/lightweight-charts.standalone.production.js"></script>
 <script type="module" src="js/app.js"></script>
 </body>
 </html>
