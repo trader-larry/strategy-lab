@@ -13,6 +13,10 @@ it reads market data only.
   downside protection and the call's extrinsic value, with filters for each. The starter scan lists
   every call 10-30% in the money in every expiration 20-60 DTE, priced at mid,
   open interest >= 50, volume >= 5, return/yr >= 12%, best return/yr first (all editable on the Strategies tab).
+- **Optimized DITM Buy-Write**: the same trade with tighter starter rules: calls 15-40% in the money with delta
+  0.85-0.95, 21-35 DTE, return/yr 12-18%, stock $25 or more, no 2x/3x leveraged ETFs, no earnings before expiration,
+  OI >= 50, volume >= 5 and a bid/ask spread no more than 25% of the call's extrinsic value. The original DITM
+  Buy-Write is unchanged.
 - **Short Put (Cash-Secured Put)**: sell one put below the price. The starter strategy lists
   every put 10-30% out of the money, 20-60 DTE, mid price, OI >= 50, volume >= 5,
   |delta| <= 0.50, return/yr >= 12%, best return/yr first. ROR = premium / (strike - premium).
@@ -29,6 +33,9 @@ it reads market data only.
 - **Calculator**: Buy-Write and Conversion calculators (same formulas as the scans): load a ticker, pick an expiration
   and strike (or type the numbers from your order ticket) to see return if called, annualized, downside protection, the
   target net debit, a put comparison and, with an entry date, what closing early earns. "Track idea" adds it to the Idea Tracker.
+- **Optimization Notes**: notes and documents about strategy optimization changes. Write a note (Markdown: headings,
+  bold, bullets, tables), tag it with a strategy, attach files, or import a Markdown / text document as a note.
+  Saved in `data/notes.json` with your other data.
 - **Strategies**: saved sets of criteria: the trade (call, call spread, bull put spread, put, put spread,
   bear call spread, iron condor, iron butterfly, long straddle, DITM buy-write), DTE range, short strike as a multiple of the
   expected move, wing width, IV rank range, minimum PoP, credit, reward/risk, max loss and earnings rules.
@@ -113,5 +120,6 @@ The Overview chart uses TradingView Lightweight Charts™ (Apache 2.0, copyright
 - `public/js/chart.js`: the idea chart (SVG).
 - `public/js/sidebar.js`: the watchlist sidebar (`/api/wl-quotes`, `/api/public-watchlist`).
 - `public/js/overview.js`: the Overview tab (`/api/overview`, `/api/ohlc`, `/api/news`).
+- `public/js/notes.js`: the Optimization Notes tab.
 - `public/js/app.js`: the UI.
 

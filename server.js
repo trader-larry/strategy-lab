@@ -3,7 +3,7 @@
 // - tastytrade REST (OAuth2): DXLink quote token, option chains and market metrics (IV, IV rank, earnings).
 // - Without a tastytrade login: free delayed prices and volatility from Yahoo Finance, and options priced
 //   from a model (Black-Scholes on that volatility), clearly marked as "model".
-// - Saves strategies, settings and tracked ideas as JSON files in ./data (git-ignored).
+// - Saves strategies, settings, tracked ideas and optimization notes as JSON files in ./data (git-ignored).
 // Credentials live ONLY in ./config.json (git-ignored). Read-only market data: no accounts, positions or orders.
 // The tastytrade, Yahoo and expected-move code is copied from desktop-charts/server.js.
 
@@ -694,7 +694,7 @@ async function closeOn(sym, date) {
 }
 
 // ---------------- Strategy Lab: saved data ----------------
-const STORES = new Set(['strategies', 'ideas', 'settings']);
+const STORES = new Set(['strategies', 'ideas', 'settings', 'notes']);
 function readStore(name) {
   try { return JSON.parse(fs.readFileSync(path.join(DATA_DIR, name + '.json'), 'utf8')); } catch { return null; }
 }

@@ -3,7 +3,7 @@
 import { DxLink } from './dxlink.js';
 import { stockStats } from './screen.js';
 import { bsPrice, bsDelta, yearsTo, ivForExpiry, expectedMove, payoffAt, expiryTime } from './math.js';
-import { TEMPLATES, RANGE_MODE, pickExpiration, buildLegs, deltaCandidates, deltaRange, evaluate, legPrice } from './strategies.js';
+import { TEMPLATES, RANGE_MODE, LEVERAGED_ETFS, pickExpiration, buildLegs, deltaCandidates, deltaRange, evaluate, legPrice } from './strategies.js';
 
 export let status = { mode: 'free' };
 const dx = new DxLink();
@@ -190,6 +190,8 @@ export async function scan(strategies, symbolsFor, onProgress = () => {}) {
     const ch = chains.get(sym), m = metrics[sym], S = prices.get(sym)?.last;
     const skip = (why) => skipped.push({ strategy: s.name, strategyId: s.id, symbol: sym, why });
     if (!S) { skip('no price'); continue; }
+    if (s.minPrice != null && S < s.minPrice) { skip(`price ${S.toFixed(2)} under $${s.minPrice}`); continue; }
+    if (s.skipLeveraged && LEVERAGED_ETFS.has(sym)) { skip('leveraged ETF'); continue; }
     if (!ch || ch.error) { skip(ch?.error || 'no option chain'); continue; }
     if (s.template === 'put_financed_call_spread' && s.strikeMode === 'pfcs') {
       const st = stats.get(sym), bench = stats.get((s.benchmark || 'SPY').toUpperCase());
@@ -419,6 +421,10 @@ async function priceRange(items, onProgress) {
       for (const l of opts) l.price = bsPrice(l.type, it.S, l.strike, it.T, it.iv);
       it.priceSource = 'model';
     } else it.drop = true;
+    // no live delta (or no login): Black-Scholes delta at the expiration's IV, for the Delta column and delta filters
+    if (!it.drop && it.s.template === 'buy_write' && opts.length === 1 && !isFinite(it.delta ?? NaN) && it.iv > 0) {
+      it.delta = bsDelta(opts[0].type, it.S, opts[0].strike, it.T, it.iv); it.deltaSource = 'model';
+    }
   }
 }
 
