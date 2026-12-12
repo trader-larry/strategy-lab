@@ -197,7 +197,7 @@ th[data-sort="desc"]::after { content: ' ▼'; font-size: 9px; }
 .ch-title b.ch-px { font-size: 22px; font-weight: 600; color: var(--accent); font-variant-numeric: tabular-nums; }
 
 /* ── Watchlist sidebar (drag the right edge to resize, double-click resets) ── */
-#sidebar { --sb-w: 300px; width: var(--sb-w); flex: none; position: sticky; top: var(--top-h, 50px); height: calc(100vh - var(--top-h, 50px));
+#sidebar { --sb-w: 280px; width: var(--sb-w); flex: none; position: sticky; top: var(--top-h, 50px); height: calc(100vh - var(--top-h, 50px));
   background: var(--panel); border-right: 1px solid var(--border); display: flex; flex-direction: column; overflow: hidden; }
 #sidebar .sb-rail { display: none; padding: 10px 6px; }
 #sidebar.collapsed { width: auto; }

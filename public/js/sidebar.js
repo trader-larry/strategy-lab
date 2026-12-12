@@ -10,7 +10,8 @@ export const isPublicId = (id) => typeof id === 'string' && id.startsWith('tt:')
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const parseSymbols = (t) => String(t || '').split(/[\s,]+/).map((x) => x.trim().toUpperCase()).filter(Boolean);
-const W_DEFAULT = 300, W_MIN = 220;
+const W_DEFAULT = 280, W_MIN = 220;
+let prefW = W_DEFAULT;    // width you chose (last drag, or the default); reopening restores it
 const FILTER_DEFAULT = { liq: 2, vol: 1000000, px: 5, mc: 2 };
 
 let ctx = null;          // { state, save, onPick, toast, newId, onListsChanged }
@@ -45,7 +46,8 @@ export function initSidebar(c) {
   setTop(); window.addEventListener('resize', setTop);
 
   // width + collapsed state, remembered in this browser
-  applyWidth(+localStorage.getItem('sl-sb-width') || W_DEFAULT);
+  prefW = +localStorage.getItem('sl-sb-width') || W_DEFAULT;
+  applyWidth(prefW);
   setCollapsed(localStorage.getItem('sl-sb-collapsed') === '1');
   $('#sb-close').onclick = () => setCollapsed(true);
   $('#sb-open').onclick = () => setCollapsed(false);
@@ -82,6 +84,7 @@ function setCollapsed(on) {
   $('#sidebar').classList.toggle('collapsed', on);
   document.body.classList.toggle('sb-collapsed', on);
   localStorage.setItem('sl-sb-collapsed', on ? '1' : '');
+  if (!on) applyWidth(prefW);
   if (!on && rowsFor !== current()) refresh();
   window.dispatchEvent(new Event('resize'));   // charts re-fit
 }
@@ -102,11 +105,14 @@ function initResize() {
   window.addEventListener('mouseup', () => {
     if (!on) return; on = false;
     h.classList.remove('dragging'); document.body.classList.remove('sb-dragging');
-    localStorage.setItem('sl-sb-width', Math.round($('#sidebar').getBoundingClientRect().width));
+    prefW = Math.round($('#sidebar').getBoundingClientRect().width);
+    localStorage.setItem('sl-sb-width', prefW);
     window.dispatchEvent(new Event('resize'));
   });
-  h.ondblclick = () => { applyWidth(W_DEFAULT); localStorage.setItem('sl-sb-width', W_DEFAULT); window.dispatchEvent(new Event('resize')); };
-  window.addEventListener('resize', () => applyWidth($('#sidebar').getBoundingClientRect().width || W_DEFAULT));
+  h.ondblclick = () => { prefW = W_DEFAULT; applyWidth(W_DEFAULT); localStorage.setItem('sl-sb-width', W_DEFAULT); window.dispatchEvent(new Event('resize')); };
+  // Re-fit your chosen width to the window. Never measure the sidebar here: while collapsed it is only the
+  // narrow rail, and measuring it then is what made it reopen at the minimum width.
+  window.addEventListener('resize', () => applyWidth(prefW));
 }
 
 // Lists dropdown and buttons (call again when lists change elsewhere)
