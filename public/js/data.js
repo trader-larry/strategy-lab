@@ -20,6 +20,7 @@ export const live = () => status.mode === 'live';
 export function getMetrics(symbols) { return getJSON('/api/metrics?symbols=' + encodeURIComponent(symbols.join(','))); }
 export function getChain(symbol) { return getJSON('/api/chain?symbol=' + encodeURIComponent(symbol)); }
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function pool(items, n, fn) {
   const out = new Array(items.length); let i = 0;
   await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) { const k = i++; out[k] = await fn(items[k], k); } }));
@@ -318,7 +319,9 @@ export async function scan(strategies, symbolsFor, onProgress = () => {}) {
   }
   onProgress(`Pricing ${items.length + rangeItems.length} ideas…`);
   await priceLegs(items);
-  await priceRange(rangeItems, onProgress);
+  const qe = await priceRange(rangeItems, onProgress);
+  if (qe.missing) skipped.unshift({ strategy: 'Option quotes', symbol: '⚠', why: `${qe.missing} of ${qe.total} option quotes didn't come back from tastytrade`
+    + (qe.last ? ` (${qe.last})` : ' (no quote for those options)') + ': those rows use model prices (no bid/ask, OI or volume filters)' });
   const all = [...items, ...rangeItems].filter((it) => !it.drop);
   let ideas = all.map((it) => ({ ...it, ...evaluate(it.s, it), strategyId: it.s.id, strategyName: it.s.name, template: it.s.template }));
   // "best per symbol" strategies keep one idea per symbol: the best passing one by return per year, else the best overall
@@ -377,17 +380,33 @@ const isRange = (s) => !!RANGE_MODE[s.template] && s.strikeMode === RANGE_MODE[s
 // Price the range candidates (buy-write calls, short puts). With tastytrade: REST quotes (bid / ask / last / open interest /
 // volume), 100 symbols a call; a call with no usable price at the strategy's price mode is dropped, like the
 // dashboard. Without: Black-Scholes at the expiration's IV (no open interest or volume).
-async function priceRange(items, onProgress) {
-  if (!items.length) return;
+async function priceRange(items, onProgress, quoteErr = { failed: 0, missing: 0, total: 0, last: '' }) {
+  if (!items.length) return quoteErr;
   const quotes = new Map();
   if (live()) {
     const syms = [...new Set(items.flatMap((it) => it.legs.filter((l) => l.type !== 'S').map((l) => l.symbol)).filter(Boolean))];
     let done = 0;
-    await pool(Array.from({ length: Math.ceil(syms.length / 100) }, (_, i) => syms.slice(i * 100, i * 100 + 100)), 3, async (batch) => {
-      const list = await getJSON('/api/option-quotes?symbols=' + encodeURIComponent(batch.join(','))).catch(() => []);
-      for (const q of list) quotes.set(q.symbol, q);
+    // A big scan (hundreds of symbols) sends many quote calls: a failed call is retried with a pause (rate limits,
+    // server hiccups), and a call tastytrade refuses is split in halves so one bad symbol can't cost the other 99.
+    // Whatever still fails is reported, and those rows fall back to model prices.
+    const fetchBatch = async (batch) => {
+      for (let a = 0; ; a++) {
+        try { return await getJSON('/api/option-quotes?symbols=' + encodeURIComponent(batch.join(','))); } catch (e) {
+          // tastytrade refusing the request (a 4xx other than 429 "too many requests") won't change on a retry
+          const refused = /-> 4(?!29)\d\d/.test(e.message);
+          if (a < 3 && !refused) { await sleep(600 * 2 ** a); continue; }
+          if (refused && batch.length > 1) { const h = Math.ceil(batch.length / 2); return [...await fetchBatch(batch.slice(0, h)), ...await fetchBatch(batch.slice(h))]; }
+          quoteErr.failed += batch.length; quoteErr.last = e.message; return [];
+        }
+      }
+    };
+    await pool(Array.from({ length: Math.ceil(syms.length / 100) }, (_, i) => syms.slice(i * 100, i * 100 + 100)), 2, async (batch) => {
+      for (const q of await fetchBatch(batch)) quotes.set(q.symbol, q);
       onProgress(`Quoting options… ${Math.min(syms.length, done += batch.length)}/${syms.length}`);
     });
+    quoteErr.total = syms.length;
+    quoteErr.missing = syms.filter((x) => !quotes.has(x)).length;
+    if (quoteErr.missing) console.warn(`Option quotes: ${quoteErr.missing} of ${syms.length} missing`, quoteErr.last || '(tastytrade returned no quote)');
   }
   // fill price: mid; natural = buy at the ask, sell at the bid; or the bid / last
   const at = (l, q, fill) => {
@@ -426,6 +445,7 @@ async function priceRange(items, onProgress) {
       it.delta = bsDelta(opts[0].type, it.S, opts[0].strike, it.T, it.iv); it.deltaSource = 'model';
     }
   }
+  return quoteErr;
 }
 
 // One symbol, one expiration, several templates (the Quick Ideas view)

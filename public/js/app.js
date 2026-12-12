@@ -326,6 +326,8 @@ function renderScan() {
   }
   if (lastScan.skipped.length) {
     const d = document.createElement('details'); d.style.marginTop = '16px';
+    const qw = lastScan.skipped.find((x) => x.strategy === 'Option quotes');
+    if (qw) { const w = document.createElement('p'); w.className = 'small'; w.style.color = 'var(--warn)'; w.textContent = '⚠ ' + qw.why; box.prepend(w); }
     d.innerHTML = `<summary class="muted small">${lastScan.skipped.length} symbol/strategy pairs skipped</summary><ul class="small">${lastScan.skipped.map((s) => `<li>${esc(s.symbol)} · ${esc(s.strategy)}: ${esc(s.why)}</li>`).join('')}</ul>`;
     box.append(d);
   }
