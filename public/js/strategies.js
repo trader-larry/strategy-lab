@@ -69,14 +69,15 @@ export function defaultBuyWrite() {
 }
 
 // Optimized DITM Buy-Write: the same trade with tighter rules, from a review of Larry's 2025 buy-write trade log
-// (see the Optimization Notes tab). Calls 15-40% in the money with delta 0.85-0.95, 21-35 DTE, return/yr 12-18%
+// (see the Optimization Notes tab). Calls 15-40% in the money with delta 0.85 or more (no upper cap: a deeper call
+// is safer, and the return/yr minimum already drops calls with too little time value), 21-35 DTE, return/yr 12-18%
 // (higher yields came with the worst trades), stock $25 or more, no leveraged ETFs, no earnings before expiration,
 // bid/ask spread no more than 25% of the call's extrinsic value.
-export const OPT_BUY_WRITE_RULES = { strikeMode: 'itm', itmMin: 15, itmMax: 40, minDelta: 0.85, maxDelta: 0.95, dteMin: 21, dteMax: 35, dteTarget: 30, fill: 'mid',
+export const OPT_BUY_WRITE_RULES = { strikeMode: 'itm', itmMin: 15, itmMax: 40, minDelta: 0.85, maxDelta: null, dteMin: 21, dteMax: 35, dteTarget: 30, fill: 'mid',
   minOI: 50, minVol: 5, minAnnual: 0.12, maxAnnual: 0.18, maxSpreadExtr: 0.25, minPrice: 25, skipLeveraged: true, minProtection: null, earnings: 'avoid', listAll: true };
 export function defaultOptimizedBuyWrite() {
   return newStrategy({ id: 'sdef9', name: 'Optimized DITM Buy-Write', template: 'buy_write', emMult: 1.5, ...OPT_BUY_WRITE_RULES,
-    notes: 'DITM buy-write with rules from the trade-log review: 15-40% ITM, delta 0.85-0.95, 21-35 DTE, return/yr 12-18%, stock >= $25, no leveraged ETFs, no earnings before expiry.' });
+    notes: 'DITM buy-write with rules from the trade-log review: 15-40% ITM, delta >= 0.85, 21-35 DTE, return/yr 12-18%, stock >= $25, no leveraged ETFs, no earnings before expiry.' });
 }
 
 // 2x / 3x leveraged and inverse ETFs (skipped when a strategy's "Skip leveraged ETFs" is on)
