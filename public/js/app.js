@@ -491,7 +491,7 @@ function makeSortable(tbl, key, getters) {
 }
 
 // ---------- Strategies ----------
-const PCT_FIELDS = new Set(['ivRankMin', 'ivRankMax', 'minPop', 'minAnnual', 'maxAnnual', 'minProtection', 'creditShare', 'maxSpreadExtr']);
+const PCT_FIELDS = new Set(['ivRankMin', 'ivRankMax', 'minPop', 'minAnnual', 'maxAnnual', 'minProtection', 'creditShare', 'maxSpreadExtr', 'maxSpreadPct']);
 function field(s, key, label, type = 'number', extra = '') {
   let v = s[key];
   if (PCT_FIELDS.has(key) && v != null) v = +(v * 100).toFixed(2);
@@ -550,6 +550,7 @@ function strategyCardHtml(s) {
           + (s.template === 'buy_write' && isRangeMode(s) ? field(s, 'minDelta', 'Min delta', 'number', 'step="0.01" min="0" max="1" title="The short call\'s delta (live from tastytrade, else the model)"')
             + field(s, 'maxDelta', 'Max delta', 'number', 'step="0.01" min="0" max="1" title="The short call\'s delta (live from tastytrade, else the model)"')
             + field(s, 'maxAnnual', 'Max return/yr %', 'number', 'step="0.5" title="Very high yields usually mean extra risk"')
+            + field(s, 'maxSpreadPct', 'Max spread %', 'number', 'step="0.5" min="0" title="The call\'s bid/ask spread as a share of its mid price (the Spread% column; live quotes only)"')
             + field(s, 'maxSpreadExtr', 'Max spread % of extrinsic', 'number', 'step="1" min="0" title="The call\'s bid/ask spread as a share of its extrinsic value (live quotes only)"') : '') : ''}
         ${field(s, 'minPrice', 'Min stock price $', 'number', 'step="1" min="0"')}
         <label class="check" title="Skip 2x / 3x leveraged and inverse ETFs (TQQQ, SOXL, TSLL, …)"><input type="checkbox" data-k="skipLeveraged" ${s.skipLeveraged ? 'checked' : ''}> Skip leveraged ETFs</label>
@@ -771,6 +772,11 @@ $('#theme').onclick = () => setTheme(document.documentElement.dataset.theme === 
     const bw = state.strategies.find((x) => x.id === 'sdef5');
     if (bw) Object.assign(bw, BUY_WRITE_RULES, { notes: defaultBuyWrite().notes });
     state.settings.bwRulesV2 = true; save('strategies'); save('settings');
+  }
+  // added later: buy-write strategies hide calls whose bid/ask spread is over 10% of the mid, once, where not set
+  if (!state.settings.bwMaxSpreadPct) {
+    for (const x of state.strategies) if (x.template === 'buy_write' && x.maxSpreadPct === undefined) x.maxSpreadPct = 0.10;
+    state.settings.bwMaxSpreadPct = true; save('strategies'); save('settings');
   }
   // older strategies: custom symbols in `symbols`, no `watchlist`
   for (const x of state.strategies) if (x.watchlist === undefined) x.watchlist = (x.symbols || '').trim() ? 'custom' : lists()[0].id;

@@ -39,7 +39,7 @@ export function newStrategy(over = {}) {
     name: 'New strategy', template: 'bull_put_spread', enabled: true, symbols: '',
     dteMin: 21, dteMax: 45, dteTarget: 30, emMult: 1, wing: 1, fill: 'mid', strikeMode: 'em', strikePct: 10, deltaMin: 0.2, deltaMax: 0.3,
     ivRankMin: null, ivRankMax: null, minPop: null, minCredit: null, maxDebit: null, maxLoss: null, minRR: null,
-    minAnnual: null, maxAnnual: null, minProtection: null, minExtrinsic: null, minOI: null, minVol: null, minDelta: null, maxDelta: null, maxSpreadExtr: null,
+    minAnnual: null, maxAnnual: null, minProtection: null, minExtrinsic: null, minOI: null, minVol: null, minDelta: null, maxDelta: null, maxSpreadExtr: null, maxSpreadPct: null,
     minPrice: null, skipLeveraged: false, itmMin: 10, itmMax: 30, otmMin: 10, otmMax: 30, listAll: true,
     earnings: 'any', autoTrack: false, notes: '', ...over,
   };
@@ -60,8 +60,9 @@ export function defaultStrategies() {
 
 // The Options Dashboard's buy-write scanner settings: every call 10-30% in the money, 20-60 DTE, mid price,
 // open interest >= 50, volume >= 5, return per year >= 12%, every candidate listed, best return first.
+// Plus (Strategy Lab): the call's bid/ask spread no more than 10% of its mid price (live quotes only).
 export const BUY_WRITE_RULES = { strikeMode: 'itm', itmMin: 10, itmMax: 30, dteMin: 20, dteMax: 60, dteTarget: 40, fill: 'mid',
-  minOI: 50, minVol: 5, minAnnual: 0.12, minProtection: null, earnings: 'any', listAll: true };
+  minOI: 50, minVol: 5, minAnnual: 0.12, minProtection: null, maxSpreadPct: 0.10, earnings: 'any', listAll: true };
 export function defaultBuyWrite() {
   return newStrategy({ id: 'sdef5', name: 'DITM Buy-Write', template: 'buy_write', emMult: 1.5, ...BUY_WRITE_RULES,
     notes: 'Buy 100 shares, sell a deep in-the-money call. Calls 10-30% in the money, 20-60 DTE, return/yr >= 12%.' });
@@ -280,6 +281,7 @@ export function evaluate(s, ctx) {
   if (s.maxLoss != null && (idea.maxLoss == null || idea.maxLoss > s.maxLoss)) fails.push(`max loss ${idea.maxLoss == null ? 'uncapped' : Math.round(idea.maxLoss)} > ${s.maxLoss}`);
   if (s.minAnnual != null && !(idea.annual >= s.minAnnual)) fails.push(`return/yr ${idea.annual == null ? '-' : (idea.annual * 100).toFixed(1) + '%'} < ${(s.minAnnual * 100).toFixed(1)}%`);
   if (s.maxAnnual != null && idea.annual > s.maxAnnual) fails.push(`return/yr ${(idea.annual * 100).toFixed(1)}% > ${(s.maxAnnual * 100).toFixed(1)}%`);
+  if (s.maxSpreadPct != null && ctx.spreadPct != null && ctx.spreadPct > s.maxSpreadPct) fails.push(`spread ${(ctx.spreadPct * 100).toFixed(1)}% > ${+(s.maxSpreadPct * 100).toFixed(1)}%`);
   if (s.maxSpreadExtr != null && ctx.spread != null && idea.extrinsic != null) {
     const r = idea.extrinsic > 0 ? ctx.spread / idea.extrinsic : Infinity;
     if (r > s.maxSpreadExtr) fails.push(`bid/ask spread ${isFinite(r) ? (r * 100).toFixed(0) + '%' : 'over all'} of extrinsic > ${(s.maxSpreadExtr * 100).toFixed(0)}%`);
