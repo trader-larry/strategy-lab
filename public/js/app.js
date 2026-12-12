@@ -766,6 +766,12 @@ $('#theme').onclick = () => setTheme(document.documentElement.dataset.theme === 
     if (bw) Object.assign(bw, BUY_WRITE_RULES, { notes: defaultBuyWrite().notes });
     state.settings.bwRulesV2 = true; save('strategies'); save('settings');
   }
+  // the optimized buy-write's 0.95 max delta dropped nearly every call on lower-IV stocks: lift it once, if unchanged
+  if (!state.settings.optBwNoMaxDelta) {
+    const o = state.strategies.find((x) => x.id === 'sdef9');
+    if (o && o.maxDelta === 0.95) { o.maxDelta = null; o.notes = defaultOptimizedBuyWrite().notes; }
+    state.settings.optBwNoMaxDelta = true; save('strategies'); save('settings');
+  }
   // older strategies: custom symbols in `symbols`, no `watchlist`
   for (const x of state.strategies) if (x.watchlist === undefined) x.watchlist = (x.symbols || '').trim() ? 'custom' : lists()[0].id;
   initSidebar({ state, save, toast, newId, onListsChanged, onPick: pickSymbol, pickHint: () => PICK_HINT[currentTab()] || 'click to view its overview' });

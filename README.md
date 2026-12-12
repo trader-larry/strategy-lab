@@ -14,7 +14,7 @@ it reads market data only.
   every call 10-30% in the money in every expiration 20-60 DTE, priced at mid,
   open interest >= 50, volume >= 5, return/yr >= 12%, best return/yr first (all editable on the Strategies tab).
 - **Optimized DITM Buy-Write**: the same trade with tighter starter rules: calls 15-40% in the money with delta
-  0.85-0.95, 21-35 DTE, return/yr 12-18%, stock $25 or more, no 2x/3x leveraged ETFs, no earnings before expiration,
+  0.85 or more, 21-35 DTE, return/yr 12-18%, stock $25 or more, no 2x/3x leveraged ETFs, no earnings before expiration,
   OI >= 50, volume >= 5 and a bid/ask spread no more than 25% of the call's extrinsic value. The original DITM
   Buy-Write is unchanged.
 - **Short Put (Cash-Secured Put)**: sell one put below the price. The starter strategy lists
@@ -40,7 +40,8 @@ it reads market data only.
   bear call spread, iron condor, iron butterfly, long straddle, DITM buy-write), DTE range, short strike as a multiple of the
   expected move, wing width, IV rank range, minimum PoP, credit, reward/risk, max loss and earnings rules.
 - **Watchlist sidebar**: on every tab. Your own lists (add symbols, × to remove, rename, delete) plus tastytrade's
-  public **Tasty Hourly Top Equities** list, with a filter for liquidity, volume, price and market cap. Columns:
+  public lists (**Tasty Hourly Top Equities**, **tasty IVR**, **tasty default**, **A.I. Stocks**, **52 Week Near High**,
+  **tasty Fast Movers**), with a filter for liquidity, volume, price and market cap. Columns:
   last, change %, IV rank and IVX, sortable by clicking a header. Click a symbol to load it into the tab you're on
   (the Scanner's one-symbol box, Overview, Quick Ideas or the calculator); Ctrl+click on the Scanner also runs the scan.
   Drag the sidebar's right edge to resize it (double-click resets), « or Ctrl+B hides it.

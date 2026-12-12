@@ -1,9 +1,9 @@
 // Watchlist sidebar: on every tab, like the Options Dashboard's. Your own lists (saved in settings.watchlists)
-// plus tastytrade's public "Tasty Hourly Top Equities" list. Click a symbol to load it into the tab you're on.
+// plus tastytrade's public lists (Hourly Top Equities, IVR, default, A.I. Stocks, 52-week highs, fast movers). Click a symbol to load it into the tab you're on.
 // Drag the sidebar's right edge to resize it (double-click resets); « hides it (Ctrl+B).
 import * as data from './data.js';
 
-export const PUBLIC_LISTS = ['Tasty Hourly Top Equities'];
+export const PUBLIC_LISTS = ['Tasty Hourly Top Equities', 'tasty IVR', 'tasty default', 'A.I. Stocks', '52 Week Near High', 'tasty Fast Movers'];
 export const publicId = (name) => 'tt:' + name;
 export const isPublicId = (id) => typeof id === 'string' && id.startsWith('tt:');
 
