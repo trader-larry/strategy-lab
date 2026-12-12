@@ -1,8 +1,8 @@
 #!/bin/bash
 cd "$(dirname "$0")"
 command -v node >/dev/null || { echo "Node.js is not installed. Get the LTS version from https://nodejs.org"; read; exit 1; }
-# Open Strategy Lab in their own app window (no tabs or address bar). Chrome and Edge remember the
-# size and position of that window for next time. Set APPWINDOW=0 to open a normal browser tab instead.
+# Open Strategy Lab in their own app window (no tabs or address bar). The app puts that window back at the
+# size and position it was last closed at (public/js/window-pos.js). Set APPWINDOW=0 to open a normal browser tab instead.
 APPWINDOW=1
 # /index.html: Chrome remembers app-window position by host and path, not port, so this keeps it apart from Desktop Charts.
 URL=http://localhost:8790/index.html

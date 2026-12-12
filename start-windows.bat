@@ -7,8 +7,8 @@ if exist "%~dp0node\node.exe" set "NODE=%~dp0node\node.exe"
 if not "%NODE%"=="node" goto havenode
 where node >nul 2>nul || (echo Node.js is not installed. Get the LTS version from https://nodejs.org and run this again. & pause & exit /b 1)
 :havenode
-rem Open Strategy Lab in their own app window (no tabs or address bar). Chrome and Edge remember the
-rem size and position of that window for next time. Set APPWINDOW=0 to open a normal browser tab instead.
+rem Open Strategy Lab in their own app window (no tabs or address bar). The app puts that window back at the
+rem size and position it was last closed at (public/js/window-pos.js). Set APPWINDOW=0 to open a normal browser tab instead.
 set APPWINDOW=1
 rem Chrome remembers that position by host and path but not by port, so http://localhost:8790 would share
 rem Desktop Charts' window (http://localhost:8787). The /index.html path gives Strategy Lab a window of its own.
