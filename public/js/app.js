@@ -341,8 +341,10 @@ function renderRange(box, s, rows) {
   const n = (v, d = 0) => (v == null || isNaN(v) ? '—' : Number(v).toLocaleString(undefined, { maximumFractionDigits: d }));
   const O = (i) => i.legs.find((l) => l.type !== 'S') || {};
   const away = (i) => (bw ? i.itmPct : i.otmPct) ?? (i.S - O(i).strike) / i.S;
+  // the call's bid/ask spread over its extrinsic value (what the "Max spread % of extrinsic" filter checks)
+  const sprExt = (i) => (i.spread == null || i.extrinsic == null ? null : i.extrinsic > 0 ? i.spread / i.extrinsic : Infinity);
   tbl.innerHTML = `<thead><tr><th>Symbol</th><th class="num">Stock</th><th class="num">Strike</th><th>Expiry</th><th class="num">DTE</th><th class="num">${bw ? '% ITM' : '% OTM'}</th>
-    <th class="num" title="${bw ? 'Call' : 'Put'} price at the strategy's price mode">Premium</th><th class="num">Bid</th><th class="num">Ask</th><th class="num">Spread%</th>
+    <th class="num" title="${bw ? 'Call' : 'Put'} price at the strategy's price mode">Premium</th><th class="num">Bid</th><th class="num">Ask</th><th class="num" title="Bid/ask spread as a share of the mid premium">Spread%</th>${bw ? '<th class="num" title="Bid/ask spread as a share of the call\'s extrinsic value (the part you keep). The Max spread % of extrinsic filter uses this.">Spr/Ext%</th>' : ''}
     <th class="num" title="${bw ? 'Return if called away, on the net cost' : 'Return on risk: premium ÷ (strike − premium), the money at risk if assigned'}">ROR%</th><th class="num" title="${bw ? 'Return if called away' : 'Return on risk'}, per year">Ann%</th>
     <th class="num" title="Downside protection: how far the stock can fall before a loss">DSP%</th><th class="num">Breakeven</th><th class="num">Delta</th>
     <th class="num">OI</th><th class="num">Vol</th><th>Earnings</th>${bw ? '<th>Depth</th>' : '<th class="num">IVR</th>'}<th>Data</th><th></th></tr></thead><tbody></tbody>`;
@@ -353,7 +355,7 @@ function renderRange(box, s, rows) {
     const tr = document.createElement('tr'); tr._it = it; if (it.fails.length) tr.className = 'fail';
     tr.innerHTML = `<td><b>${esc(it.symbol)}</b></td><td class="num">${px(it.S)}</td><td class="num">${n(o.strike, 2)}</td><td>${day(it.expiry)}</td><td class="num">${it.dte}</td>
       <td class="num">${pct(a, 1)}</td><td class="num">${px(o.price)}</td><td class="num">${o.bid == null ? '—' : px(o.bid)}</td><td class="num">${o.ask == null ? '—' : px(o.ask)}</td>
-      <td class="num">${it.spreadPct == null ? '—' : pct(it.spreadPct, 1)}</td><td class="num">${pct(it.rr, 2)}</td><td class="num"><b>${pct(it.annual, 1)}</b></td>
+      <td class="num">${it.spreadPct == null ? '—' : pct(it.spreadPct, 1)}</td>${bw ? `<td class="num">${sprExt(it) == null ? "—" : isFinite(sprExt(it)) ? pct(sprExt(it), 0) : "∞"}</td>` : ''}<td class="num">${pct(it.rr, 2)}</td><td class="num"><b>${pct(it.annual, 1)}</b></td>
       <td class="num">${pct(it.protection, 1)}</td><td class="num">${it.breakevens.map((b) => b.toFixed(2)).join(' / ')}</td><td class="num">${it.delta == null ? '—' : Math.abs(Number(it.delta)).toFixed(2)}</td>
       <td class="num">${n(it.oi)}</td><td class="num">${n(it.volume)}</td>
       <td>${it.earnings?.date ? (earnIn ? '<b class="earn-in" title="Earnings before expiration">' : '<span>') + day(it.earnings.date) + (earnIn ? '</b>' : '</span>') : ''}</td>
@@ -366,7 +368,7 @@ function renderRange(box, s, rows) {
     tb.append(tr);
   }
   makeSortable(tbl, s.id, [(i) => i.symbol, (i) => i.S, (i) => O(i).strike, (i) => i.expiry, (i) => i.dte, away, (i) => O(i).price, (i) => O(i).bid, (i) => O(i).ask,
-    (i) => i.spreadPct, (i) => i.rr, (i) => i.annual, (i) => i.protection, (i) => i.breakevens[0], (i) => (i.delta == null ? null : Math.abs(i.delta)), (i) => i.oi, (i) => i.volume, (i) => i.earnings?.date,
+    (i) => i.spreadPct, ...(bw ? [sprExt] : []), (i) => i.rr, (i) => i.annual, (i) => i.protection, (i) => i.breakevens[0], (i) => (i.delta == null ? null : Math.abs(i.delta)), (i) => i.oi, (i) => i.volume, (i) => i.earnings?.date,
     bw ? away : (i) => i.ivRank, (i) => i.priceSource]);
   const wrap = document.createElement('div'); wrap.className = 'tbl-wrap'; wrap.append(tbl); box.append(wrap);
 }
