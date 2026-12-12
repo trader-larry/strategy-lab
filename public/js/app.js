@@ -580,7 +580,16 @@ function renderStrategies() {
       const k = e.target.dataset.k; if (!k) return;
       let v = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
       if (e.target.type === 'number') { v = v === '' ? null : Number(v); if (PCT_FIELDS.has(k) && v != null) v /= 100; }
-      s[k] = v; save('strategies');
+      s[k] = v;
+      // changing the trade picks that trade's own strike mode (buy-write = % ITM range, short put = % OTM range,
+      // conversion = strikes within ±%, RSB = its screen), or Expected move if the old mode doesn't fit the new trade
+      if (k === 'template') {
+        const own = RANGE_MODE[v] || (v === 'put_financed_call_spread' ? 'pfcs' : null);
+        const generic = ['em', 'pct', ...(v === 'conversion' ? [] : ['delta'])];
+        if (own) s.strikeMode = own;
+        else if (!generic.includes(s.strikeMode)) s.strikeMode = 'em';
+      }
+      save('strategies');
       if (k === 'watchlist' || k === 'strikeMode' || k === 'template') renderStrategies();
       if (k === 'name' || k === 'enabled') renderScanControls();
     };
