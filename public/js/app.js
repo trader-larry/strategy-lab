@@ -1,9 +1,10 @@
 // Strategy Lab UI: Quick Ideas, Scanner, Strategies, Idea Tracker, Settings.
 import * as data from './data.js';
-import { TEMPLATES, QUICK, RANGE_MODE, newStrategy, defaultStrategies, defaultBuyWrite, defaultShortPut, defaultConversion, defaultPfcs, BUY_WRITE_RULES, legsText, isLocked, shownBreakevens, priceText, deltaRange } from './strategies.js';
+import { TEMPLATES, QUICK, RANGE_MODE, newStrategy, defaultStrategies, defaultBuyWrite, defaultOptimizedBuyWrite, defaultShortPut, defaultConversion, defaultPfcs, BUY_WRITE_RULES, legsText, isLocked, shownBreakevens, priceText, deltaRange } from './strategies.js';
 import { expiryTime } from './math.js';
 import { openChart, setTrackHandler } from './chart.js';
 import { initCalc } from './calc.js';
+import { initNotes, render as renderNotes } from './notes.js';
 import { initSidebar, render as renderSidebar, refresh as refreshSidebar, PUBLIC_LISTS, publicId, isPublicId, publicSymbols } from './sidebar.js';
 import { initOverview, showOverview, loadSymbol as loadOverview, refreshIdeas as refreshOverviewIdeas } from './overview.js';
 
@@ -23,7 +24,7 @@ function toast(msg, ms = 2500) { const t = $('#toast'); t.textContent = msg; t.c
 
 // ---------- saved data ----------
 const DEFAULT_SYMBOLS = ['SPY', 'QQQ', 'IWM', 'AAPL', 'MSFT', 'NVDA', 'AMZN', 'META', 'GOOGL', 'TSLA', 'AVGO', 'COST'];
-const state = { strategies: [], ideas: [], settings: { watchlists: [{ id: 'w1', name: 'Main', symbols: DEFAULT_SYMBOLS }], scanStrategy: 'all', scanSymbols: 'own', editList: 'w1' } };
+const state = { strategies: [], ideas: [], notes: [], settings: { watchlists: [{ id: 'w1', name: 'Main', symbols: DEFAULT_SYMBOLS }], scanStrategy: 'all', scanSymbols: 'own', editList: 'w1' } };
 const newId = (p) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const lists = () => state.settings.watchlists;
 const listById = (id) => lists().find((w) => w.id === id);
@@ -81,6 +82,7 @@ function showTab(name) {
   if (name === 'tracker') renderTracker();
   if (name === 'overview') showOverview();
   if (name === 'scan') renderCriteria();
+  if (name === 'notes') renderNotes();
   localStorage.setItem('sl-tab', name);
   window.dispatchEvent(new Event('resize'));
 }
@@ -487,7 +489,7 @@ function makeSortable(tbl, key, getters) {
 }
 
 // ---------- Strategies ----------
-const PCT_FIELDS = new Set(['ivRankMin', 'ivRankMax', 'minPop', 'minAnnual', 'minProtection', 'creditShare']);
+const PCT_FIELDS = new Set(['ivRankMin', 'ivRankMax', 'minPop', 'minAnnual', 'maxAnnual', 'minProtection', 'creditShare', 'maxSpreadExtr']);
 function field(s, key, label, type = 'number', extra = '') {
   let v = s[key];
   if (PCT_FIELDS.has(key) && v != null) v = +(v * 100).toFixed(2);
@@ -502,7 +504,7 @@ function stSummary(s) {
   const wl = s.watchlist === 'custom' ? 'custom symbols' : (listById(s.watchlist) || lists()[0])?.name || '';
   const strikes = s.template === 'put_financed_call_spread' && s.strikeMode === 'pfcs' ? `${s.offHighMin ?? 0}-${s.offHighMax ?? 100}% off high${s.requireTurnUp !== false ? ', turned up' : ''} · credit ≈${Math.round((s.creditShare ?? 0.2) * 100)}% of max`
     : isRangeMode(s) && s.template === 'conversion' ? `strikes ±${s.convPct ?? 15}%${s.itmOnly !== false ? ', ITM only' : ''} · ${s.funding === 'margin' ? 'margin' : 'cash'}`
-    : isRangeMode(s) ? (s.template === 'buy_write' ? `${s.itmMin ?? 10}-${s.itmMax ?? 30}% ITM` : `${s.otmMin ?? 10}-${s.otmMax ?? 30}% OTM`)
+    : isRangeMode(s) ? (s.template === 'buy_write' ? `${s.itmMin ?? 10}-${s.itmMax ?? 30}% ITM${s.minDelta != null || s.maxDelta != null ? `, Δ ${s.minDelta ?? 0}-${s.maxDelta ?? 1}` : ''}` : `${s.otmMin ?? 10}-${s.otmMax ?? 30}% OTM`)
     : s.strikeMode === 'pct' ? `${s.strikePct}% from price` : s.strikeMode === 'delta' ? `${deltaRange(s).lo.toFixed(2)}-${deltaRange(s).hi.toFixed(2)} delta` : `${s.emMult}× EM`;
   return `${esc(t?.name || s.template)} · ${esc(wl)} · ${s.dteMin}-${s.dteMax} DTE · ${strikes}${s.enabled ? '' : ' · off'}`;
 }
@@ -542,7 +544,13 @@ function strategyCardHtml(s) {
         ${field(s, 'minRR', 'Min reward/risk', 'number', 'step="0.05"')}${field(s, 'minAnnual', 'Min return/yr %', 'number', 'step="0.5"')}
         ${RANGE_MODE[s.template] ? (s.template === 'conversion' ? '' : field(s, 'minProtection', 'Min protection %', 'number', 'step="0.5"') + field(s, 'minExtrinsic', 'Min extrinsic $', 'number', 'step="0.05"'))
           + field(s, 'minOI', 'Min open interest', 'number', 'step="1" min="0"') + field(s, 'minVol', 'Min volume', 'number', 'step="1" min="0"')
-          + (s.template === 'short_put' ? field(s, 'maxDelta', 'Max |delta|', 'number', 'step="0.05" min="0" max="1"') : '') : ''}
+          + (s.template === 'short_put' ? field(s, 'maxDelta', 'Max |delta|', 'number', 'step="0.05" min="0" max="1"') : '')
+          + (s.template === 'buy_write' && isRangeMode(s) ? field(s, 'minDelta', 'Min delta', 'number', 'step="0.01" min="0" max="1" title="The short call\'s delta (live from tastytrade, else the model)"')
+            + field(s, 'maxDelta', 'Max delta', 'number', 'step="0.01" min="0" max="1" title="The short call\'s delta (live from tastytrade, else the model)"')
+            + field(s, 'maxAnnual', 'Max return/yr %', 'number', 'step="0.5" title="Very high yields usually mean extra risk"')
+            + field(s, 'maxSpreadExtr', 'Max spread % of extrinsic', 'number', 'step="1" min="0" title="The call\'s bid/ask spread as a share of its extrinsic value (live quotes only)"') : '') : ''}
+        ${field(s, 'minPrice', 'Min stock price $', 'number', 'step="1" min="0"')}
+        <label class="check" title="Skip 2x / 3x leveraged and inverse ETFs (TQQQ, SOXL, TSLL, …)"><input type="checkbox" data-k="skipLeveraged" ${s.skipLeveraged ? 'checked' : ''}> Skip leveraged ETFs</label>
       </fieldset>
       ${s.template === 'put_financed_call_spread' && s.strikeMode === 'pfcs' ? `<fieldset><legend>Stock screen</legend>
         ${field(s, 'offHighMin', 'Min % off 52w high', 'number', 'step="0.5"')}${field(s, 'offHighMax', 'Max % off 52w high', 'number', 'step="0.5"')}${field(s, 'min5d', 'Min 5-day %', 'number', 'step="0.5"')}
@@ -718,7 +726,8 @@ $('#theme').onclick = () => setTheme(document.documentElement.dataset.theme === 
 // ---------- start ----------
 (async function start() {
   await refreshStatus();
-  const [st, ideas, settings] = await Promise.all([load('strategies'), load('ideas'), load('settings')]);
+  const [st, ideas, settings, notes] = await Promise.all([load('strategies'), load('ideas'), load('settings'), load('notes')]);
+  if (Array.isArray(notes)) state.notes = notes;
   if (Array.isArray(st)) state.strategies = st; else { state.strategies = defaultStrategies(); save('strategies'); }
   if (Array.isArray(ideas)) state.ideas = ideas;
   if (settings) {
@@ -746,6 +755,11 @@ $('#theme').onclick = () => setTheme(document.documentElement.dataset.theme === 
     if (!state.strategies.some((x) => x.template === 'put_financed_call_spread')) state.strategies.push(defaultPfcs());
     state.settings.addedRsb = true; save('strategies'); save('settings');
   }
+  // added later: the Optimized DITM Buy-Write (rules from the trade-log review), once
+  if (!state.settings.addedOptBuyWrite) {
+    if (!state.strategies.some((x) => x.id === 'sdef9')) state.strategies.push(defaultOptimizedBuyWrite());
+    state.settings.addedOptBuyWrite = true; save('strategies'); save('settings');
+  }
   // the buy-write moved to the Options Dashboard scanner's rules: update the built-in one once, keeping its name / list / on-off
   if (!state.settings.bwRulesV2) {
     const bw = state.strategies.find((x) => x.id === 'sdef5');
@@ -766,6 +780,7 @@ $('#theme').onclick = () => setTheme(document.documentElement.dataset.theme === 
       .map((i) => ({ idea: i, strategyName: i.strategyName, legsText: `${legsText(i.legs)} · ${day(i.expiry)}`, pnl: curPnl(i) })),
     showIdea: (i) => openChart(trackedToIdea(i)),
   });
+  initNotes({ state, save, toast, newId, strategies: () => state.strategies });
   renderScanControls();
   showTab(localStorage.getItem('sl-tab') || 'quick');
   const qs = localStorage.getItem('sl-quick');

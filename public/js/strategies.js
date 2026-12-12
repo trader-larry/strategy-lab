@@ -39,7 +39,8 @@ export function newStrategy(over = {}) {
     name: 'New strategy', template: 'bull_put_spread', enabled: true, symbols: '',
     dteMin: 21, dteMax: 45, dteTarget: 30, emMult: 1, wing: 1, fill: 'mid', strikeMode: 'em', strikePct: 10, deltaMin: 0.2, deltaMax: 0.3,
     ivRankMin: null, ivRankMax: null, minPop: null, minCredit: null, maxDebit: null, maxLoss: null, minRR: null,
-    minAnnual: null, minProtection: null, minExtrinsic: null, minOI: null, minVol: null, maxDelta: null, itmMin: 10, itmMax: 30, otmMin: 10, otmMax: 30, listAll: true,
+    minAnnual: null, maxAnnual: null, minProtection: null, minExtrinsic: null, minOI: null, minVol: null, minDelta: null, maxDelta: null, maxSpreadExtr: null,
+    minPrice: null, skipLeveraged: false, itmMin: 10, itmMax: 30, otmMin: 10, otmMax: 30, listAll: true,
     earnings: 'any', autoTrack: false, notes: '', ...over,
   };
 }
@@ -51,6 +52,7 @@ export function defaultStrategies() {
     newStrategy({ id: 'sdef3', name: 'Iron condor, high IV', template: 'iron_condor', dteMin: 30, dteMax: 50, dteTarget: 45, wing: 2, ivRankMin: 0.3, minPop: 0.5, earnings: 'avoid' }),
     newStrategy({ id: 'sdef4', name: 'Call spread to the upper edge', template: 'call_debit_spread', dteMin: 20, dteMax: 45, dteTarget: 30, minRR: 1.2, ivRankMax: 0.5 }),
     defaultBuyWrite(),
+    defaultOptimizedBuyWrite(),
     defaultShortPut(),
     defaultConversion(),
     defaultPfcs(),
@@ -65,6 +67,23 @@ export function defaultBuyWrite() {
   return newStrategy({ id: 'sdef5', name: 'DITM Buy-Write', template: 'buy_write', emMult: 1.5, ...BUY_WRITE_RULES,
     notes: 'Buy 100 shares, sell a deep in-the-money call. Calls 10-30% in the money, 20-60 DTE, return/yr >= 12%.' });
 }
+
+// Optimized DITM Buy-Write: the same trade with tighter rules, from a review of Larry's 2025 buy-write trade log
+// (see the Optimization Notes tab). Calls 15-40% in the money with delta 0.85-0.95, 21-35 DTE, return/yr 12-18%
+// (higher yields came with the worst trades), stock $25 or more, no leveraged ETFs, no earnings before expiration,
+// bid/ask spread no more than 25% of the call's extrinsic value.
+export const OPT_BUY_WRITE_RULES = { strikeMode: 'itm', itmMin: 15, itmMax: 40, minDelta: 0.85, maxDelta: 0.95, dteMin: 21, dteMax: 35, dteTarget: 30, fill: 'mid',
+  minOI: 50, minVol: 5, minAnnual: 0.12, maxAnnual: 0.18, maxSpreadExtr: 0.25, minPrice: 25, skipLeveraged: true, minProtection: null, earnings: 'avoid', listAll: true };
+export function defaultOptimizedBuyWrite() {
+  return newStrategy({ id: 'sdef9', name: 'Optimized DITM Buy-Write', template: 'buy_write', emMult: 1.5, ...OPT_BUY_WRITE_RULES,
+    notes: 'DITM buy-write with rules from the trade-log review: 15-40% ITM, delta 0.85-0.95, 21-35 DTE, return/yr 12-18%, stock >= $25, no leveraged ETFs, no earnings before expiry.' });
+}
+
+// 2x / 3x leveraged and inverse ETFs (skipped when a strategy's "Skip leveraged ETFs" is on)
+export const LEVERAGED_ETFS = new Set(('TQQQ SQQQ QLD QID UPRO SPXU SPXL SPXS SSO SDS SOXL SOXS TECL TECS TNA TZA UDOW SDOW FAS FAZ LABU LABD '
+  + 'TSLL TSLQ TSLR TSLT NVDL NVDU NVDD NVDS AMZU AAPU GGLL MSFU METU CONL MSTU MSTX MSTZ BITX BITU SBIT ETHU ETHT YINN YANG FNGU FNGD BULZ '
+  + 'GUSH DRIP NUGT DUST JNUG JDST ERX ERY UCO SCO BOIL KOLD TMF TMV TYD TYO UVXY SVXY UVIX SVIX DPST NAIL CURE HIBL WEBL WEBS DFEN RETL UTSL MIDU '
+  + 'URTY SRTY ROM USD CWEB EDC EDZ AGQ ZSL UGL GLL').split(' '));
 
 // The Options Dashboard's cash-secured put scanner settings: every put 10-30% out of the money, 20-60 DTE,
 // mid price, open interest >= 50, volume >= 5, |delta| <= 0.50, return per year >= 12%, best return first.
@@ -272,6 +291,11 @@ export function evaluate(s, ctx) {
   if (s.maxDebit != null && idea.debit > s.maxDebit) fails.push(`debit ${idea.debit.toFixed(2)} > ${s.maxDebit}`);
   if (s.maxLoss != null && (idea.maxLoss == null || idea.maxLoss > s.maxLoss)) fails.push(`max loss ${idea.maxLoss == null ? 'uncapped' : Math.round(idea.maxLoss)} > ${s.maxLoss}`);
   if (s.minAnnual != null && !(idea.annual >= s.minAnnual)) fails.push(`return/yr ${idea.annual == null ? '-' : (idea.annual * 100).toFixed(1) + '%'} < ${(s.minAnnual * 100).toFixed(1)}%`);
+  if (s.maxAnnual != null && idea.annual > s.maxAnnual) fails.push(`return/yr ${(idea.annual * 100).toFixed(1)}% > ${(s.maxAnnual * 100).toFixed(1)}%`);
+  if (s.maxSpreadExtr != null && ctx.spread != null && idea.extrinsic != null) {
+    const r = idea.extrinsic > 0 ? ctx.spread / idea.extrinsic : Infinity;
+    if (r > s.maxSpreadExtr) fails.push(`bid/ask spread ${isFinite(r) ? (r * 100).toFixed(0) + '%' : 'over all'} of extrinsic > ${(s.maxSpreadExtr * 100).toFixed(0)}%`);
+  }
   if (s.minProtection != null && !(idea.protection >= s.minProtection)) fails.push(`protection ${idea.protection == null ? '-' : (idea.protection * 100).toFixed(1) + '%'} < ${(s.minProtection * 100).toFixed(1)}%`);
   if (s.minExtrinsic != null && !(idea.extrinsic >= s.minExtrinsic)) fails.push(`extrinsic ${idea.extrinsic == null ? '-' : idea.extrinsic.toFixed(2)} < ${s.minExtrinsic}`);
   if (s.minRR != null && !(idea.rr >= s.minRR)) fails.push(`reward/risk ${idea.rr == null ? '-' : idea.rr.toFixed(2)} < ${s.minRR}`);
@@ -282,6 +306,7 @@ export function evaluate(s, ctx) {
   }
   if (s.minOI != null && ctx.oi != null && ctx.oi < s.minOI) fails.push(`OI ${ctx.oi} < ${s.minOI}`);
   if (s.minVol != null && ctx.volume != null && ctx.volume < s.minVol) fails.push(`volume ${ctx.volume} < ${s.minVol}`);
+  if (s.minDelta != null && ctx.delta != null && s.strikeMode !== 'delta' && Math.abs(ctx.delta) < s.minDelta) fails.push(`delta ${Math.abs(ctx.delta).toFixed(2)} < ${s.minDelta}`);
   if (s.maxDelta != null && ctx.delta != null && Math.abs(ctx.delta) > s.maxDelta) fails.push(`delta ${Math.abs(ctx.delta).toFixed(2)} > ${s.maxDelta}`);
   if (legs.some((l) => !(l.price >= 0))) fails.push('missing option prices');
   idea.fails = fails;

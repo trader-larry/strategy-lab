@@ -268,3 +268,23 @@ body.sb-dragging { cursor: col-resize; user-select: none; }
 .seg button + button { border-left: 1px solid var(--border); }
 .seg button.on { background: var(--accent); color: #fff; font-weight: 600; }
 .seg button b { font-weight: 500; opacity: .8; margin-left: 4px; }
+
+/* Optimization Notes */
+.nt-wrap { display: grid; grid-template-columns: 260px 1fr; gap: 14px; margin-top: 12px; align-items: start; }
+.nt-list { display: flex; flex-direction: column; gap: 6px; }
+.nt-item { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; background: var(--panel); }
+.nt-item.on { border-color: var(--accent); background: var(--neut-bg); }
+.nt-view { min-height: 300px; max-width: 960px; }
+.nt-view textarea { margin-top: 4px; }
+.nt-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.nt-head h2 { margin: 0 0 4px; font-size: 20px; }
+.md { line-height: 1.55; }
+.md h2 { font-size: 17px; margin: 18px 0 6px; } .md h3 { font-size: 15px; margin: 16px 0 6px; } .md h4, .md h5 { font-size: 14px; margin: 14px 0 4px; }
+.md ul, .md ol { padding-left: 22px; margin: 6px 0; } .md li { margin: 3px 0; }
+.md blockquote { margin: 8px 0; padding: 4px 12px; border-left: 3px solid var(--border); color: var(--muted); }
+.md hr { border: 0; border-top: 1px solid var(--border); margin: 16px 0; }
+.md-table { border-collapse: collapse; margin: 8px 0; font-size: 13px; }
+.md-table th, .md-table td { border: 1px solid var(--border); padding: 4px 10px; text-align: left; }
+.md-table th { background: var(--panel2); }
+.nt-files { padding-left: 18px; }
+@media (max-width: 800px) { .nt-wrap { grid-template-columns: 1fr; } }

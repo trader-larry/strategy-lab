@@ -18,6 +18,7 @@
     <button data-tab="strategies">Strategies</button>
     <button data-tab="tracker">Idea Tracker</button>
     <button data-tab="calc">Calculator</button>
+    <button data-tab="notes">Optimization Notes</button>
     <button data-tab="settings">Settings</button>
   </nav>
   <div id="status" class="pill">…</div>
@@ -406,6 +407,21 @@
     <div id="tr-summary"></div>
     <h3>Ideas</h3>
     <div id="tr-list"></div>
+  </section>
+
+  <!-- Optimization Notes -->
+  <section id="tab-notes" class="tab hidden">
+    <div class="row">
+      <button id="nt-new" class="primary">+ New note</button>
+      <button id="nt-import" class="ghost" title="A Markdown or text file becomes a note; any other file (PDF, spreadsheet…) is attached to a new note">Import document…</button>
+      <input type="file" id="nt-file" class="hidden" multiple>
+      <input type="text" id="nt-search" placeholder="Search notes" style="max-width:240px">
+      <span class="muted small">Notes about strategy optimization changes. Saved with your data.</span>
+    </div>
+    <div class="nt-wrap">
+      <div id="nt-list" class="nt-list"></div>
+      <div id="nt-view" class="card nt-view"></div>
+    </div>
   </section>
 
   <!-- Settings -->
