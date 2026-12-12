@@ -13,10 +13,6 @@ it reads market data only.
   downside protection and the call's extrinsic value, with filters for each. The starter scan lists
   every call 10-30% in the money in every expiration 20-60 DTE, priced at mid,
   open interest >= 50, volume >= 5, return/yr >= 12%, best return/yr first (all editable on the Strategies tab).
-- **Optimized DITM Buy-Write**: the same trade with tighter starter rules: calls 15-40% in the money with delta
-  0.85 or more, 21-35 DTE, return/yr 12-18%, stock $25 or more, no 2x/3x leveraged ETFs, no earnings before expiration,
-  OI >= 50, volume >= 5 and a bid/ask spread no more than 25% of the call's extrinsic value. The original DITM
-  Buy-Write is unchanged.
 - **Short Put (Cash-Secured Put)**: sell one put below the price. The starter strategy lists
   every put 10-30% out of the money, 20-60 DTE, mid price, OI >= 50, volume >= 5,
   |delta| <= 0.50, return/yr >= 12%, best return/yr first. ROR = premium / (strike - premium).
