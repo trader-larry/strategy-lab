@@ -1,6 +1,6 @@
 // Strategy Lab UI: Quick Ideas, Scanner, Strategies, Idea Tracker, Settings.
 import * as data from './data.js';
-import { TEMPLATES, QUICK, RANGE_MODE, newStrategy, defaultStrategies, defaultBuyWrite, defaultOptimizedBuyWrite, defaultShortPut, defaultConversion, defaultPfcs, BUY_WRITE_RULES, legsText, isLocked, shownBreakevens, priceText, deltaRange } from './strategies.js';
+import { TEMPLATES, QUICK, RANGE_MODE, newStrategy, defaultStrategies, defaultBuyWrite, defaultShortPut, defaultConversion, defaultPfcs, BUY_WRITE_RULES, legsText, isLocked, shownBreakevens, priceText, deltaRange } from './strategies.js';
 import { expiryTime } from './math.js';
 import { openChart, setTrackHandler } from './chart.js';
 import { initCalc } from './calc.js';
@@ -757,22 +757,11 @@ $('#theme').onclick = () => setTheme(document.documentElement.dataset.theme === 
     if (!state.strategies.some((x) => x.template === 'put_financed_call_spread')) state.strategies.push(defaultPfcs());
     state.settings.addedRsb = true; save('strategies'); save('settings');
   }
-  // added later: the Optimized DITM Buy-Write (rules from the trade-log review), once
-  if (!state.settings.addedOptBuyWrite) {
-    if (!state.strategies.some((x) => x.id === 'sdef9')) state.strategies.push(defaultOptimizedBuyWrite());
-    state.settings.addedOptBuyWrite = true; save('strategies'); save('settings');
-  }
   // the buy-write moved to the Options Dashboard scanner's rules: update the built-in one once, keeping its name / list / on-off
   if (!state.settings.bwRulesV2) {
     const bw = state.strategies.find((x) => x.id === 'sdef5');
     if (bw) Object.assign(bw, BUY_WRITE_RULES, { notes: defaultBuyWrite().notes });
     state.settings.bwRulesV2 = true; save('strategies'); save('settings');
-  }
-  // the optimized buy-write's 0.95 max delta dropped nearly every call on lower-IV stocks: lift it once, if unchanged
-  if (!state.settings.optBwNoMaxDelta) {
-    const o = state.strategies.find((x) => x.id === 'sdef9');
-    if (o && o.maxDelta === 0.95) { o.maxDelta = null; o.notes = defaultOptimizedBuyWrite().notes; }
-    state.settings.optBwNoMaxDelta = true; save('strategies'); save('settings');
   }
   // older strategies: custom symbols in `symbols`, no `watchlist`
   for (const x of state.strategies) if (x.watchlist === undefined) x.watchlist = (x.symbols || '').trim() ? 'custom' : lists()[0].id;
